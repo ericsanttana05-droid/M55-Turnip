@@ -13,7 +13,7 @@ NDK="$WORKDIR/$NDKVER/toolchains/llvm/prebuilt/linux-x86_64/bin"
 MIN_API=28
 ANDROID_API="${ANDROID_API:-28}"
 EXPERIMENTAL_PATCHES="${EXPERIMENTAL_PATCHES:-0}"
-MESA_COMMIT="${MESA_COMMIT:-}"
+MESA_COMMIT="${MESA_COMMIT:-c5ef4bdfabf2e1a76d5e41ab8e5d75ddbc121275}"
 
 log() { echo -e "${green}$*${nocolor}"; }
 die() { echo -e "${red}$*${nocolor}" >&2; exit 1; }
@@ -192,12 +192,12 @@ from pathlib import Path
 commit, header_version, min_api, output = sys.argv[1:]
 meta = {
     "schemaVersion": 1,
-    "name": "M55 Turnip Build 02 Diagnostic",
+    "name": "M55 Turnip Build 03 Diagnostic",
     "description": f"Mesa {commit}",
     "author": "StevenMXZ",
-    "packageVersion": "2",
+    "packageVersion": "3",
     "vendor": "Mesa",
-    "driverVersion": f"Mesa {commit[:12]} (header {header_version})",
+    "driverVersion": f"Vulkan 1.4.{header_version}",
     "minApi": int(min_api),
     "libraryName": "libvulkan_freedreno.so",
 }
