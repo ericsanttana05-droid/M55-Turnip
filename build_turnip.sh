@@ -11,6 +11,8 @@ INSTALL_DIR="$WORKDIR/install"
 NDKVER="android-ndk-r29"
 NDK="$WORKDIR/$NDKVER/toolchains/llvm/prebuilt/linux-x86_64/bin"
 MIN_API=28
+ANDROID_API="${ANDROID_API:-28}"
+EXPERIMENTAL_PATCHES="${EXPERIMENTAL_PATCHES:-0}"
 MESA_COMMIT="${MESA_COMMIT:-}"
 
 log() { echo -e "${green}$*${nocolor}"; }
@@ -98,10 +100,8 @@ apply_android_ndk_fixes() {
 }
 
 build_android() {
-    local cver=36
-    [ -f "$NDK/aarch64-linux-android${cver}-clang" ] || cver=35
-    [ -f "$NDK/aarch64-linux-android${cver}-clang" ] || cver=34
-    [ -f "$NDK/aarch64-linux-android${cver}-clang" ] || die "Clang Android aarch64 não encontrado"
+    local cver="$ANDROID_API"
+    [ -f "$NDK/aarch64-linux-android${cver}-clang" ] || die "Clang Android aarch64 API $cver não encontrado"
 
     mkdir -p "$WORKDIR/bin"
     ln -sf "$NDK/clang" "$WORKDIR/bin/cc"
@@ -162,7 +162,7 @@ EOF
         -Dstrip=true \
         -Dplatforms=android \
         -Dvideo-codecs= \
-        -Dplatform-sdk-version=36 \
+        -Dplatform-sdk-version="$ANDROID_API" \
         -Dandroid-stub=true \
         -Dgallium-drivers= \
         -Dvulkan-drivers=freedreno \
@@ -192,12 +192,12 @@ from pathlib import Path
 commit, header_version, min_api, output = sys.argv[1:]
 meta = {
     "schemaVersion": 1,
-    "name": "Turnip v27.0.0-R3",
+    "name": "M55 Turnip Build 02 Diagnostic",
     "description": f"Mesa {commit}",
     "author": "StevenMXZ",
-    "packageVersion": "R2",
+    "packageVersion": "2",
     "vendor": "Mesa",
-    "driverVersion": f"Vulkan 1.4.{header_version}",
+    "driverVersion": f"Mesa {commit[:12]} (header {header_version})",
     "minApi": int(min_api),
     "libraryName": "libvulkan_freedreno.so",
 }
@@ -206,6 +206,7 @@ PYMETA
 
     rm -f "$archive"
     (cd "$output_dir" && zip -9 -q "$archive" libvulkan_freedreno.so meta.json)
+    "$NDK/llvm-readelf" -h -d -n "$output_dir/libvulkan_freedreno.so"
     unzip -tq "$archive"
     log "Gerado: $archive"
 }
@@ -216,7 +217,11 @@ main() {
     cd "$WORKDIR/mesa"
 
     log "Mesa: $(git rev-parse HEAD)"
-    apply_unified_patches
+    if [ "$EXPERIMENTAL_PATCHES" = 1 ]; then
+        apply_unified_patches
+    else
+        log "Diagnostic baseline: upstream Mesa without experimental patches"
+    fi
     apply_android_ndk_fixes
     build_android
     package_driver
