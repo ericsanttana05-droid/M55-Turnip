@@ -160,8 +160,9 @@ EOF
         --libdir lib \
         -Dbuildtype=release \
         -Dstrip=true \
-        -Db_lto=true \
-        -Db_lto_mode=thin \
+        -Db_lto=false \
+        -Dc_args=-mtune=cortex-a710 \
+        -Dcpp_args=-mtune=cortex-a710 \
         -Dplatforms=android \
         -Dvideo-codecs= \
         -Dplatform-sdk-version="$ANDROID_API" \
@@ -194,8 +195,8 @@ from pathlib import Path
 commit, header_version, min_api, output = sys.argv[1:]
 meta = {
     "schemaVersion": 1,
-    "name": "M55 Turnip Build 04 ThinLTO",
-    "description": f"Mesa {commit}; experimental ThinLTO; no GPU patches",
+    "name": "M55 Turnip Build 04 CPU Tune",
+    "description": f"Mesa {commit}; experimental Cortex-A710 CPU tuning; no GPU patches",
     "author": "StevenMXZ",
     "packageVersion": "4",
     "vendor": "Mesa",
