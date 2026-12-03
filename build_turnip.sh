@@ -160,6 +160,8 @@ EOF
         --libdir lib \
         -Dbuildtype=release \
         -Dstrip=true \
+        -Db_lto=true \
+        -Db_lto_mode=thin \
         -Dplatforms=android \
         -Dvideo-codecs= \
         -Dplatform-sdk-version="$ANDROID_API" \
@@ -192,10 +194,10 @@ from pathlib import Path
 commit, header_version, min_api, output = sys.argv[1:]
 meta = {
     "schemaVersion": 1,
-    "name": "M55 Turnip Build 03 Diagnostic",
-    "description": f"Mesa {commit}",
+    "name": "M55 Turnip Build 04 ThinLTO",
+    "description": f"Mesa {commit}; experimental ThinLTO; no GPU patches",
     "author": "StevenMXZ",
-    "packageVersion": "3",
+    "packageVersion": "4",
     "vendor": "Mesa",
     "driverVersion": f"Vulkan 1.4.{header_version}",
     "minApi": int(min_api),
@@ -208,6 +210,7 @@ PYMETA
     (cd "$output_dir" && zip -9 -q "$archive" libvulkan_freedreno.so meta.json)
     "$NDK/llvm-readelf" -h -d -n "$output_dir/libvulkan_freedreno.so"
     unzip -tq "$archive"
+    python3 -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); assert sorted(z.namelist()) == ["libvulkan_freedreno.so", "meta.json"]' "$archive"
     log "Gerado: $archive"
 }
 
