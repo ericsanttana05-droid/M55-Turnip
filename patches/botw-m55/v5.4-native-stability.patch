@@ -1,0 +1,1612 @@
+--- a/runtime/nvn/vulkan/device.c
++++ b/runtime/nvn/vulkan/device.c
+@@ -28,6 +28,7 @@
+ VkG g_vk;
+ static SDL_Window *window;
+ static atomic_bool ui_ready;
++static bool has_ext(VkExtensionProperties *e, uint32_t n, const char *name);
+ static VkDebugUtilsMessengerEXT messenger;
+ #ifdef __ANDROID__
+ static void vk_dyn_render_note_start(bool supported, bool auto_on, bool active);
+@@ -48,8 +49,8 @@
+ static VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT type,
+                                                const VkDebugUtilsMessengerCallbackDataEXT *d, void *user) {
+     (void)type, (void)user;
+-    static int n;
+-    if (sev >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT && n++ < 500) LOG("[vk] %s\n", d->pMessage);
++    static atomic_uint n;
++    if (sev >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT && atomic_fetch_add(&n, 1) < 500) LOG("[vk] %s\n", d->pMessage);
+     return VK_FALSE;
+ }
+ 
+@@ -64,7 +65,20 @@
+     uint32_t n_ext = 0;
+     for (Uint32 i = 0; i < n_sdl && n_ext < 14; i++) ext[n_ext++] = sdl_ext[i];
+     bool validate = getenv("LARECOMP_VK_VALIDATION") != NULL;
+-    if (validate) ext[n_ext++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
++    bool debug_utils = false;
++    if (validate) {
++        uint32_t count = 0;
++        if (vkEnumerateInstanceExtensionProperties(NULL, &count, NULL) == VK_SUCCESS && count) {
++            VkExtensionProperties *available = calloc(count, sizeof *available);
++            if (available) {
++                if (vkEnumerateInstanceExtensionProperties(NULL, &count, available) == VK_SUCCESS)
++                    debug_utils = has_ext(available, count, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
++                free(available);
++            }
++        }
++        if (debug_utils) ext[n_ext++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
++        else LOG("[vk] VK_EXT_debug_utils unavailable\n");
++    }
+     const char *layers[] = {"VK_LAYER_KHRONOS_validation"};
+     VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "LARecomp",
+                              .pEngineName = "LARecomp", .apiVersion = VK_API_VERSION_1_3};
+@@ -75,7 +89,7 @@
+     if (r != VK_SUCCESS && validate) {
+         LOG("[vk] validation layer unavailable (%d); continuing without\n", r);
+         ci.enabledLayerCount = 0;
+-        ci.enabledExtensionCount--;
++        if (debug_utils) ci.enabledExtensionCount--;
+         validate = false;
+         r = vkCreateInstance(&ci, NULL, &g_vk.inst);
+     }
+@@ -83,7 +97,7 @@
+ #ifdef __ANDROID__
+     volkLoadInstance(g_vk.inst);
+ #endif
+-    if (validate) {
++    if (validate && debug_utils) {
+         PFN_vkCreateDebugUtilsMessengerEXT f =
+             (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(g_vk.inst, "vkCreateDebugUtilsMessengerEXT");
+         VkDebugUtilsMessengerCreateInfoEXT mi = {
+@@ -242,7 +256,7 @@
+ // (timeline values through VkTimelineSemaphoreSubmitInfo; a binary semaphore's value is ignored)
+ #define SYNC1_MAX 8
+ static VKAPI_ATTR VkResult VKAPI_CALL sync1_submit(VkQueue queue, uint32_t n, const VkSubmitInfo2 *si, VkFence fence) {
+-    if (n > SYNC1_MAX) n = SYNC1_MAX;  // (the backend submits one at a time)
++    if (n > SYNC1_MAX) return VK_ERROR_UNKNOWN;  // never truncate work or synchronization
+     VkSubmitInfo s[SYNC1_MAX];
+     VkTimelineSemaphoreSubmitInfo tl[SYNC1_MAX];
+     VkSemaphore wsem[SYNC1_MAX][SYNC1_MAX], ssem[SYNC1_MAX][SYNC1_MAX];
+@@ -251,23 +265,25 @@
+     VkCommandBuffer cbs[SYNC1_MAX][SYNC1_MAX];
+     for (uint32_t i = 0; i < n; i++) {
+         const VkSubmitInfo2 *a = &si[i];
+-        uint32_t nw = a->waitSemaphoreInfoCount < SYNC1_MAX ? a->waitSemaphoreInfoCount : SYNC1_MAX;
+-        uint32_t nc = a->commandBufferInfoCount < SYNC1_MAX ? a->commandBufferInfoCount : SYNC1_MAX;
+-        uint32_t ns = a->signalSemaphoreInfoCount < SYNC1_MAX ? a->signalSemaphoreInfoCount : SYNC1_MAX;
++        uint32_t nw = a->waitSemaphoreInfoCount, nc = a->commandBufferInfoCount, ns = a->signalSemaphoreInfoCount;
++        if (nw > SYNC1_MAX || nc > SYNC1_MAX || ns > SYNC1_MAX) return VK_ERROR_UNKNOWN;
++        bool timeline = false;
+         for (uint32_t j = 0; j < nw; j++) {
+             wsem[i][j] = a->pWaitSemaphoreInfos[j].semaphore;
+             wval[i][j] = a->pWaitSemaphoreInfos[j].value;
++            timeline |= wsem[i][j] == g_vk.timeline;
+             wst[i][j] = sync1_stages(a->pWaitSemaphoreInfos[j].stageMask, false);
+         }
+         for (uint32_t j = 0; j < nc; j++) cbs[i][j] = a->pCommandBufferInfos[j].commandBuffer;
+         for (uint32_t j = 0; j < ns; j++) {
+             ssem[i][j] = a->pSignalSemaphoreInfos[j].semaphore;
+             sval[i][j] = a->pSignalSemaphoreInfos[j].value;
++            timeline |= ssem[i][j] == g_vk.timeline;
+         }
+         tl[i] = (VkTimelineSemaphoreSubmitInfo){.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
+                                                 .waitSemaphoreValueCount = nw, .pWaitSemaphoreValues = wval[i],
+                                                 .signalSemaphoreValueCount = ns, .pSignalSemaphoreValues = sval[i]};
+-        s[i] = (VkSubmitInfo){.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = &tl[i], .waitSemaphoreCount = nw,
++        s[i] = (VkSubmitInfo){.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = timeline ? &tl[i] : NULL, .waitSemaphoreCount = nw,
+                               .pWaitSemaphores = wsem[i], .pWaitDstStageMask = wst[i], .commandBufferCount = nc,
+                               .pCommandBuffers = cbs[i], .signalSemaphoreCount = ns, .pSignalSemaphores = ssem[i]};
+     }
+@@ -439,13 +455,19 @@
+     VkDeviceFaultCountsEXT c = {.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
+     VkResult fr = get(g_vk.dev, &c, NULL);
+     if (fr != VK_SUCCESS) { LOG("[vk] device fault: no info (%d)\n", fr); return; }
+-    VkDeviceFaultAddressInfoEXT addr[16];
+-    VkDeviceFaultVendorInfoEXT vend[16];
++    VkDeviceFaultAddressInfoEXT addr[16] = {0};
++    VkDeviceFaultVendorInfoEXT vend[16] = {0};
+     if (c.addressInfoCount > 16) c.addressInfoCount = 16;
+     if (c.vendorInfoCount > 16) c.vendorInfoCount = 16;
+     c.vendorBinarySize = 0;
+     VkDeviceFaultInfoEXT info = {.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT, .pAddressInfos = addr, .pVendorInfos = vend};
+-    if (get(g_vk.dev, &c, &info) != VK_SUCCESS && 0) return;
++    fr = get(g_vk.dev, &c, &info);
++    if (fr != VK_SUCCESS && fr != VK_INCOMPLETE) {
++        LOG("[vk] device fault detail: %s (%d)\n", vk_result_name(fr), fr);
++        return;
++    }
++    if (c.addressInfoCount > 16) c.addressInfoCount = 16;
++    if (c.vendorInfoCount > 16) c.vendorInfoCount = 16;
+     LOG("[vk] device fault: %s\n", info.description);
+     static const char *const kind[] = {"none", "read invalid", "write invalid", "execute invalid", "ip unknown", "ip invalid", "ip valid"};
+     for (uint32_t i = 0; i < c.addressInfoCount; i++)
+@@ -456,20 +478,11 @@
+             (unsigned long long)vend[i].vendorFaultData);
+ }
+ void vk_device_fault_report(void) {
+-    static int once;
+-    if (once++ || !g_fault_ext) return;
++    static atomic_bool reported;
++    if (!g_fault_ext || atomic_exchange(&reported, true)) return;
+     fault_dump();
+ }
+ #ifdef __ANDROID__
+-// The same on demand, for the freeze watchdog (watchdog.c) after a long stall: a driver that has lost the device without
+-// telling the caller (no VK_ERROR_DEVICE_LOST yet) may still have a fault to report. Its helper thread calls this.
+-void vk_device_fault_probe(void) {
+-    if (!g_fault_ext) { LOG("[watchdog] VK_EXT_device_fault is not enabled\n"); return; }
+-    fault_dump();
+-}
+-#endif
+-
+-#ifdef __ANDROID__
+ // The display's vsync for the frame pacer (nvn/objects.c). The pacer's 30 fps grid had no tie to the display: its
+ // phase was wherever the last long frame (a load, a menu) left it, and when that put the queueBuffer within ~1.5 ms
+ // before the compositor's latch, frames went out alternately one vsync late and one early (50 / 16.7 ms at 60 Hz,
+@@ -478,6 +491,14 @@
+ // vsync before one (backend_vsync_offset). LARECOMP_PACE_VSYNC=0: off, the extension not even enabled.
+ static bool display_timing;
+ static bool g_driver_props;
++static VkDriverId g_driver_id;
++#endif
++
++static char pipeline_cache_path[128] = "cache/vk_pipelines.bin";
++static pthread_mutex_t pipeline_cache_write_lock = PTHREAD_MUTEX_INITIALIZER;
++#ifdef __ANDROID__
++static const char pipeline_cache_legacy[] = "cache/vk_pipelines.bin";
++static atomic_size_t pipeline_cache_saved;
+ #endif
+ 
+ static void create_device(void) {
+@@ -527,6 +548,14 @@
+                                               .pNext = driver_props ? &driver : NULL};
+     vkGetPhysicalDeviceProperties2(g_vk.phys, &properties);
+     if (!driver_props) snprintf(driver.driverName, sizeof driver.driverName, "unknown");
++    g_driver_id = driver.driverID;
++    const char *profile = getenv("LARECOMP_M55_NATIVE_PROFILE");
++    g_vk.m55_native_profile = (!profile || atoi(profile) != 0) &&
++        vk_m55_native_supported(g_vk.props.vendorID, (uint32_t)driver.driverID, g_vk.props.apiVersion, g_vk.props.deviceName);
++    g_vk.memory_budget = g_vk.m55_native_profile && has_ext(ep, ne, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
++    if (g_vk.memory_budget) ext[n_ext++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
++    if (g_vk.m55_native_profile)
++        LOG("[M55 V5.4] VK_EXT_memory_budget %s\n", g_vk.memory_budget ? "enabled" : "unavailable; VMA estimates only");
+     const char *no_dr_env = getenv("LARECOMP_NO_DYNAMIC_RENDERING");
+     bool no_s2 = env_on("LARECOMP_NO_SYNC2"), no_eds = env_on("LARECOMP_NO_EDS");
+     bool no_eds2 = no_eds || env_on("LARECOMP_NO_EDS2");
+@@ -980,6 +1009,7 @@
+                                  .vulkanApiVersion = VK_API_VERSION_1_3};
+ #ifdef __ANDROID__
+     ai.vulkanApiVersion = g_vk.api;
++    if (g_vk.memory_budget) ai.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+     VmaVulkanFunctions vf = {.vkGetInstanceProcAddr = vkGetInstanceProcAddr, .vkGetDeviceProcAddr = vkGetDeviceProcAddr};
+     ai.pVulkanFunctions = &vf;  // (VMA_DYNAMIC_VULKAN_FUNCTIONS: from the driver volk loaded)
+     {   // Low RAM (exec.c vk_low_ram): 32 MB blocks, not VMA's 256 MB - a block taken whole for a few textures (the GPU
+@@ -1008,7 +1038,16 @@
+     // pipeline cache: cache/vk_pipelines.bin (written by vk_pipeline_cache_save)
+     size_t sz = 0;
+     void *data = NULL;
+-    FILE *fp = fopen("cache/vk_pipelines.bin", "rb");
++#ifdef __ANDROID__
++    // Game/translator caches have their own build keys. This epoch tracks the driver-cache storage schema.
++    snprintf(pipeline_cache_path, sizeof pipeline_cache_path, "cache/vk-pipelines-e1-%x-%x-%x-%x.bin",
++             g_vk.props.vendorID, g_vk.props.deviceID, (unsigned)g_driver_id, g_vk.props.driverVersion);
++#endif
++    FILE *fp = fopen(pipeline_cache_path, "rb");
++#ifdef __ANDROID__
++    bool legacy_cache = !fp;
++    if (legacy_cache) fp = fopen(pipeline_cache_legacy, "rb");
++#endif
+     if (fp) {
+ #ifdef __ANDROID__  // (a size cap and the public header checked: a file from another driver or a cut-off write)
+         long length = -1;
+@@ -1031,7 +1070,8 @@
+     }
+     VkPipelineCacheCreateInfo pc = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = sz,
+                                     .pInitialData = data};
+-    if (vkCreatePipelineCache(g_vk.dev, &pc, NULL, &g_vk.pcache) != VK_SUCCESS) {
++    VkResult cache_result = vkCreatePipelineCache(g_vk.dev, &pc, NULL, &g_vk.pcache);
++    if (vk_check_device_result("vkCreatePipelineCache", cache_result) != VK_SUCCESS) {
+ #ifdef __ANDROID__
+         LOG("[vk-cache] driver rejected pipeline cache; retrying empty\n");
+         pc.pInitialData = NULL;
+@@ -1039,34 +1079,55 @@
+         pc.initialDataSize = 0;
+         VK_CHECK(vkCreatePipelineCache(g_vk.dev, &pc, NULL, &g_vk.pcache));
+     }
++#ifdef __ANDROID__
++    if (!legacy_cache && cache_result == VK_SUCCESS) atomic_store(&pipeline_cache_saved, sz);
++#endif
+     free(data);
+ }
+ 
+ void vk_pipeline_cache_save(void) {
+-    if (!g_vk.pcache) return;
+-    size_t sz = 0;
+-    if (vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &sz, NULL) != VK_SUCCESS || !sz) return;
+-    // The loader rejects larger files too. Avoid a large temporary allocation under memory pressure.
+-    if (sz > VK_BACKEND_PIPELINE_CACHE_MAX) {
+-        static bool told;
+-        if (!told) { told = true; LOG("[vk-cache] save skipped: %zu bytes exceeds the cache file limit\n", sz); }
+-        return;
+-    }
+-    void *data = malloc(sz);
+-    if (!data) {
+-        LOG("[vk-cache] save skipped: cannot allocate %zu bytes\n", sz);
+-        return;
+-    }
+-    if (vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &sz, data) == VK_SUCCESS) {
++    if (!g_vk.pcache || pthread_mutex_trylock(&pipeline_cache_write_lock)) return;
++    vk_require_running();
++    size_t size = 0;
++    VkResult r = vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &size, NULL);
++    vk_check_device_result("vkGetPipelineCacheData(size)", r);
++    if (r != VK_SUCCESS || !size || size > VK_BACKEND_PIPELINE_CACHE_MAX) goto done;
++    void *data = malloc(size);
++    if (!data) goto done;
++
++    // Workers can grow the internally synchronized cache between these calls. Keep the old file on VK_INCOMPLETE.
++    r = vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &size, data);
++    vk_check_device_result("vkGetPipelineCacheData(data)", r);
++    if (r == VK_SUCCESS && size && size <= VK_BACKEND_PIPELINE_CACHE_MAX) {
+         mkdir("cache", 0755);
+-        FILE *f = fopen("cache/vk_pipelines.bin.tmp", "wb");
++        char temp[sizeof pipeline_cache_path + 4];
++        snprintf(temp, sizeof temp, "%s.tmp", pipeline_cache_path);
++        FILE *f = fopen(temp, "wb");
+         if (f) {
+-            bool ok = fwrite(data, 1, sz, f) == sz;
+-            fclose(f);
+-            if (ok) { remove("cache/vk_pipelines.bin"); rename("cache/vk_pipelines.bin.tmp", "cache/vk_pipelines.bin"); }
++            bool ok = fwrite(data, 1, size, f) == size;
++            if (fflush(f)) ok = false;
++#ifdef __ANDROID__
++            if (ok && fsync(fileno(f))) ok = false;
++#endif
++            if (fclose(f)) ok = false;
++#ifdef _WIN32
++            if (ok) remove(pipeline_cache_path);
++#endif
++            if (ok && !rename(temp, pipeline_cache_path)) {
++#ifdef __ANDROID__
++                atomic_store(&pipeline_cache_saved, size);
++#endif
++                LOG("[vk-cache] saved %zu KiB\n", size >> 10);
++            } else {
++                remove(temp);
++                LOG("[vk-cache] could not publish pipeline cache snapshot\n");
++            }
+         }
+-    }
++    } else if (r != VK_INCOMPLETE)
++        LOG("[vk-cache] snapshot %s (%d), size %zu\n", vk_result_name(r), r, size);
+     free(data);
++done:
++    pthread_mutex_unlock(&pipeline_cache_write_lock);
+ }
+ 
+ // ================================================================== swapchain
+@@ -1218,7 +1279,7 @@
+ #ifdef __ANDROID__
+     WdMark wd_mark = vk_wd_enter(WD_R_SWAPCHAIN, 0);  // (freeze watchdog: vkDeviceWaitIdle waits for all the GPU's work)
+ #endif
+-    vkDeviceWaitIdle(g_vk.dev);
++    VK_CHECK(vkDeviceWaitIdle(g_vk.dev));
+     create_swapchain();
+ #ifdef __ANDROID__
+     vk_wd_leave(wd_mark);
+@@ -1329,7 +1390,7 @@
+     android_frame_rate(aw);
+     if (aw == surface_aw && !surface_lost) return true;
+     WdMark wd_mark = vk_wd_enter(WD_R_SWAPCHAIN, 1);  // (freeze watchdog)
+-    vkDeviceWaitIdle(g_vk.dev);
++    VK_CHECK(vkDeviceWaitIdle(g_vk.dev));
+     for (uint32_t i = 0; i < g_vk.sc_count; i++) vk_rp_forget_view(g_vk.sc_views[i]), vkDestroyImageView(g_vk.dev, g_vk.sc_views[i], NULL);
+     g_vk.sc_count = 0;
+     if (g_vk.swapchain) vkDestroySwapchainKHR(g_vk.dev, g_vk.swapchain, NULL);
+@@ -1359,10 +1420,14 @@
+ }
+ 
+ static void image_barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImageLayout to) {
++    // Match the acquire semaphore wait with the first swapchain layout transition.
++    const bool acquired = from == VK_IMAGE_LAYOUT_UNDEFINED && to == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
++    const VkPipelineStageFlags2 stage = acquired ? VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT
++                                                  : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+     VkImageMemoryBarrier2 b = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+-                               .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
+-                               .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+-                               .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
++                               .srcStageMask = stage, .srcAccessMask = acquired ? 0 : VK_ACCESS_2_MEMORY_WRITE_BIT,
++                               .dstStageMask = stage, .dstAccessMask = acquired ? VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
++                                                                               : VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+                                .oldLayout = from, .newLayout = to, .image = img,
+                                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED};
+@@ -1377,6 +1442,7 @@
+ // Acquire the next window image and begin rendering into it (cleared to `clear`). Returns false when there is
+ // nothing to draw into (minimised window).
+ bool vk_frame_begin(const float clear[4]) {
++    vk_require_running();
+     cur_frame.ok = false;
+     int w, h;
+     SDL_GetWindowSizeInPixels(window, &w, &h);
+@@ -1432,7 +1498,11 @@
+     if (timing) vk_timing_trace_wait(VK_TIMING_ACQUIRE, SDL_GetTicksNS() - trace_start);
+     if (r == VK_ERROR_SURFACE_LOST_KHR) { surface_lost = true; return false; }  // (made again at the next frame)
+ #endif
+-    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { LOG("[vk] acquire failed: %d\n", r); return false; }
++    vk_check_device_result("vkAcquireNextImageKHR", r);
++    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
++        LOG("[vk] vkAcquireNextImageKHR: %s (%d)\n", vk_result_name(r), r);
++        return false;
++    }
+     cur_frame.acquired = acquire_sem[slot];
+     slot_seq[slot] = vk_pending_seq();
+     VkCommandBuffer cb = vk_cmd();
+@@ -1603,9 +1673,15 @@
+ #ifdef __ANDROID__
+     WdMark wd_mark = vk_wd_enter(WD_R_QUEUE_PRESENT, present_id);  // (freeze watchdog)
+ #endif
++    vk_require_running();
+     VkResult r = vkQueuePresentKHR(g_vk.queue, &pi);
++    if (r == VK_ERROR_DEVICE_LOST) vk_stop_gpu("vkQueuePresentKHR", r, seq, 0);
++    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
++        LOG("[vk] vkQueuePresentKHR: %s (%d)\n", vk_result_name(r), r);
+ #ifdef __ANDROID__
+     vk_wd_leave(wd_mark);
++    extern void vk_m55_note_present(uint64_t now);
++    if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) vk_m55_note_present(plat_now_ns());
+     if (g_benchmark && display_timing && r >= 0) bench_present_queue(when.presentID, present_asked);
+     if (display_timing && r >= 0) vsync_update(queued);
+     if (trace_start) vk_timing_trace_wait(VK_TIMING_PRESENT, SDL_GetTicksNS() - trace_start);
+@@ -2145,7 +2221,7 @@
+         vk_shader_build_report("exit");
+ #ifndef __ANDROID__
+         if (trace) LOG("[vk] exit: waiting for the GPU\n");
+-        vkDeviceWaitIdle(g_vk.dev);
++        VK_CHECK(vkDeviceWaitIdle(g_vk.dev));
+ #endif
+         if (trace) LOG("[vk] exit: saving the pipeline cache\n");
+         vk_pipeline_cache_save();
+@@ -2409,14 +2485,7 @@
+ 
+ // Qualcomm's own driver (not Turnip): its shader compiler crashed on the structured control flow (vulkan/exec.c)
+ bool vk_driver_is_qualcomm(void) {
+-    static int q = -1;
+-    if (q < 0 && g_vk.phys) {
+-        VkPhysicalDeviceDriverProperties d = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+-        VkPhysicalDeviceProperties2 p = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &d};
+-        vkGetPhysicalDeviceProperties2(g_vk.phys, &p);
+-        q = d.driverID == VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
+-    }
+-    return q > 0;
++    return g_driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
+ }
+ 
+ // Mesa's Turnip (Adreno): where reads of a target a pass also writes were tested (exec.c resolve_feedback)
+@@ -2479,7 +2548,7 @@
+ #ifdef __ANDROID__
+     vk_async_drain();
+ #endif
+-    vkDeviceWaitIdle(g_vk.dev);
++    VK_CHECK(vkDeviceWaitIdle(g_vk.dev));
+     extern void vk_textures_reset(void);
+     extern void vk_exec_reset(void);
+     vk_textures_reset();
+@@ -2543,16 +2612,15 @@
+         {   // the pipeline cache to disk now and then while it grows: an app is killed rather than exited, so
+             // quick_exit_handler never saves it (every start compiled every shader again: missing objects at first)
+             static uint64_t last;
+-            static size_t saved;
+             uint64_t now = SDL_GetTicks();
+             if (g_vk.dev && g_vk.pcache && now - last > 30000) {
+                 last = now;
+-                size_t sz = 0;
+-                if (vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &sz, NULL) == VK_SUCCESS && sz > saved + 65536) {
++                vk_require_running();
++                size_t sz = 0, saved = atomic_load(&pipeline_cache_saved);
++                VkResult r = vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &sz, NULL);
++                vk_check_device_result("vkGetPipelineCacheData(periodic size)", r);
++                if (r == VK_SUCCESS && sz && (!saved || sz > saved + 65536))
+                     vk_pipeline_cache_save();
+-                    saved = sz;
+-                    LOG("[vk] pipeline cache saved (%zu KB)\n", sz >> 10);
+-                }
+             }
+         }
+ #endif
+--- a/runtime/nvn/vulkan/device_compat.h
++++ b/runtime/nvn/vulkan/device_compat.h
+@@ -63,6 +63,20 @@
+     return vk_compat_is_digit(c) || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+ }
+ 
++static inline bool vk_m55_native_supported(uint32_t vendor, uint32_t driver, uint32_t api, const char *name) {
++    if (vendor != 0x5143 || driver != VK_DRIVER_ID_QUALCOMM_PROPRIETARY ||
++        VK_API_VERSION_MAJOR(api) != 1 || VK_API_VERSION_MINOR(api) != 1) return false;
++    // Android drivers report either "Adreno (TM) 644" or "Adreno 644".
++    const char *prefix = "Adreno ";
++    while (*prefix && *prefix == *name) { prefix++; name++; }
++    if (*prefix) return false;
++    const char *mark = "(TM) ";
++    const char *p = name;
++    while (*mark && *mark == *p) { mark++; p++; }
++    if (!*mark) name = p;
++    return name[0] == '6' && name[1] == '4' && name[2] == '4' && !vk_compat_is_alnum(name[3]);
++}
++
+ // Parse ARM proprietary Mali major revision token ("v1.r49p1..." -> 49, "r38p1..." -> 38); -1 if absent.
+ static inline int vk_arm_driver_major(const char *info) {
+     if (!info) return -1;
+--- a/runtime/nvn/vulkan/exec.c
++++ b/runtime/nvn/vulkan/exec.c
+@@ -66,7 +66,8 @@
+ #define AB(what) (ab_n == 0 ? -1 : vk_ab(what))
+ static uint64_t hash_words(uint64_t h, const void *p, size_t n);
+ 
+-static uint64_t stat_draws, stat_skipped, stat_passes, stat_dispatches, stat_wait_ns, stat_flushes, stat_feedback_copies;
++static uint64_t stat_draws, stat_skipped, stat_passes, stat_dispatches, stat_flushes, stat_feedback_copies;
++static _Atomic uint64_t stat_wait_ns, cum_wait;
+ static uint64_t stat_dchained;  // (dispatches with no barrier before them: dchain)
+ static uint64_t stat_feedback_reads;  // (attachments sampled as they are: only read, resolve_feedback)
+ static uint64_t stat_inplace_breaks;  // (passes ended so a draw reads a target the pass wrote: resolve_feedback)
+@@ -85,7 +86,7 @@
+ static uint64_t prof_dsw, prof_cbuf, prof_set_hits, prof_set_miss;  // (sets: driver writes, cbuf copies, set cache)
+ static uint64_t prof_exec, prof_draw, prof_sets, prof_vtx, prof_submit, prof_pre, prof_key, prof_dyn, prof_tex, prof_up, prof_gpu;
+ static VkQueryPool prof_qp;
+-static uint64_t cum_exec, cum_wait, cum_draws, cum_submits;  // (profiling) never reset: hitch log
++static uint64_t cum_exec, cum_draws, cum_submits;  // (profiling) never reset: hitch log
+ #ifdef __ANDROID__
+ uint64_t vk_cum_wait_ns(void) { return cum_wait; }  // (the performance overlay: time spent waiting on the GPU)
+ static bool mali_tile_stats, mali_tile_split;
+@@ -105,7 +106,7 @@
+ static _Atomic int live_programs, live_gpipes, live_cpipes;  // (made so far: the memory mappings log, vk_live_counts)
+ static void pipe_evict(void);  // (graphics pipelines: below)
+ static void prog_evict(void);  // (their programs: below)
+-static uint32_t g_exec_s;  // seconds, updated at each submission (Prog.used_s, Pipe.used_s: no clock read per draw)
++static _Atomic uint32_t g_exec_s;  // seconds, updated at each submission (Prog.used_s, Pipe.used_s: no clock read per draw)
+ 
+ // What the process's malloc grew by during each kind of Vulkan object creation (the memory mappings log): on a Mali
+ // malloc kept growing ~37 MB a minute with the pipelines capped and the textures flat, its large blocks one memory
+@@ -147,7 +148,17 @@
+ static Sub subs[SUBS];
+ static int cur_sub;
+ static void ss_forget(void);
+-static uint64_t submit_seq;  // last submitted
++static _Atomic uint64_t submit_seq;  // last accepted by the driver
++static _Atomic int gpu_stopped;
++static _Atomic uint64_t gpu_usage, gpu_budget, gpu_allocation;
++static uint64_t pending_staging_bytes;
++static unsigned pending_draws, pending_dispatches;
++static bool m55_split_uploads;
++static _Atomic bool gpu_memory_pressure;
++static _Atomic unsigned gpu_loading_phase;
++static _Atomic uint64_t gpu_frame_interval;
++static void dl_dump(FILE *out);
++static void dl_note(const char *fmt, ...);
+ #ifdef __ANDROID__
+ // The last submission with the game's commands in it (backend_execute's), and whether some are not submitted yet.
+ // The game's fences (nvnQueueFenceSync) right after its submission went to the next one - the window's present,
+@@ -155,7 +166,7 @@
+ // GPU work, all of which is ahead of the present in the queue. LARECOMP_FENCE_PRESENT=1: as before.
+ static uint64_t work_seq;
+ static bool game_pending;
+-static uint64_t last_submit_ns;  // (begin_pass: LARECOMP_VK_CHUNK_US)
++static _Atomic uint64_t last_submit_ns;  // (begin_pass: LARECOMP_VK_CHUNK_US)
+ #endif
+ static pthread_mutex_t seq_lock = PTHREAD_MUTEX_INITIALIZER;
+ static bool in_pass;
+@@ -198,13 +209,18 @@
+ // nothing else reads the timeline, so it isn't signalled (LARECOMP_SEQ_NO_TIMELINE, above), and the others' waits go
+ // by what the waiter saw.
+ #define SEQ_FENCES 64
+-static int seq_thread = -1;
+-static bool seq_thread_broken, seq_fences_on;
++static pthread_once_t seq_once = PTHREAD_ONCE_INIT;
++static _Atomic bool seq_thread, seq_fences_on;
++static _Atomic int seq_wait_error;
++static _Atomic uint64_t seq_wait_failed;
++static clockid_t seq_clock = CLOCK_REALTIME;
+ static VkFence seq_fence[SEQ_FENCES];
+ static pthread_mutex_t sw_m = PTHREAD_MUTEX_INITIALIZER;
+ static pthread_cond_t sw_cv = PTHREAD_COND_INITIALIZER;
+-static pthread_cond_t done_cv = PTHREAD_COND_INITIALIZER;  // (sw_m: done_cached grew, or the thread broke)
++static pthread_cond_t done_cv;  // sw_m: done_cached grew or the waiter received an error
+ static _Atomic uint64_t sw_submitted;
++static const char *seq_driver_wait(void);
++
+ static void *seq_waiter(void *arg) {
+     (void)arg;
+     for (;;) {
+@@ -212,6 +228,7 @@
+         uint64_t done;
+         while ((done = atomic_load(&done_cached)) >= atomic_load(&sw_submitted)) pthread_cond_wait(&sw_cv, &sw_m);
+         pthread_mutex_unlock(&sw_m);
++        if (atomic_load(&gpu_stopped)) return NULL;
+         uint64_t want = done + 1;
+         VkResult r;
+         if (seq_fences_on) r = vkWaitForFences(g_vk.dev, 1, &seq_fence[want % SEQ_FENCES], VK_TRUE, 1000000000ull);
+@@ -225,38 +242,74 @@
+             done_note(want);
+             pthread_cond_broadcast(&done_cv);
+             pthread_mutex_unlock(&sw_m);
+-        } else if (r != VK_TIMEOUT) {  // (device lost: the callers' own waits report it)
++        } else if (r != VK_TIMEOUT) {
+             pthread_mutex_lock(&sw_m);
+-            seq_thread_broken = true;
++            atomic_store(&seq_wait_failed, want);
++            atomic_store(&seq_wait_error, r);
+             pthread_cond_broadcast(&done_cv);
+             pthread_mutex_unlock(&sw_m);
+-            return NULL;
++            vk_stop_gpu(seq_driver_wait(), r, want, 0);
+         }
+     }
+ }
+-static bool seq_thread_on(void) {
+-    if (seq_thread < 0) {
+-        extern bool vk_low_ram(void);
+-        const char *e = getenv("LARECOMP_SEQ_THREAD");
+-        extern bool vk_driver_is_turnip(void);  // (device.c: Mesa's emulated timeline, KGSL - every Turnip phone)
+-        extern bool vk_driver_is_mali(void);    // (device.c: its timeline value read blocks in the kernel - same stall)
+-        seq_thread = e ? atoi(e) != 0 : vk_low_ram() || vk_driver_is_turnip() || vk_driver_is_mali();
+-        if (seq_thread) {
+-            const char *f = getenv("LARECOMP_SEQ_FENCES");
+-            seq_fences_on = !f || atoi(f) != 0;
+-            VkFenceCreateInfo fi = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+-            for (int i = 0; i < SEQ_FENCES && seq_fences_on; i++)
+-                if (vkCreateFence(g_vk.dev, &fi, NULL, &seq_fence[i]) != VK_SUCCESS) seq_fences_on = false;
+-            pthread_t th;
+-            if (pthread_create(&th, NULL, seq_waiter, NULL)) seq_thread = 0;
+-            else pthread_detach(th);
+-            LOG("[vk] GPU progress: %s\n", !seq_thread ? "asked of the driver"
+-                                           : seq_fences_on ? "a thread of its own waits on a fence per submission"
+-                                                           : "a thread of its own waits on the timeline");
+-        }
++static void seq_start(void) {
++    extern bool vk_low_ram(void);
++    extern bool vk_driver_is_turnip(void);
++    extern bool vk_driver_is_mali(void);
++    const char *e = getenv("LARECOMP_SEQ_THREAD");
++    if (!(e ? atoi(e) != 0 : g_vk.m55_native_profile || vk_low_ram() ||
++                            vk_driver_is_turnip() || vk_driver_is_mali())) return;
++    pthread_condattr_t attr;
++    int ar = pthread_condattr_init(&attr);
++#ifdef __ANDROID__
++    if (!ar && !pthread_condattr_setclock(&attr, CLOCK_MONOTONIC)) seq_clock = CLOCK_MONOTONIC;
++#endif
++    int cr = pthread_cond_init(&done_cv, ar ? NULL : &attr);
++    if (!ar) pthread_condattr_destroy(&attr);
++    if (cr) {
++        LOG("[vk] GPU progress: condition variable creation failed (%d); using timeline\n", cr);
++        return;
+     }
+-    return seq_thread && !seq_thread_broken;
++
++    const char *f = getenv("LARECOMP_SEQ_FENCES");
++    bool fences = !f || atoi(f) != 0;
++    VkFenceCreateInfo fi = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
++    unsigned created = 0;
++    while (fences && created < SEQ_FENCES) {
++        VkResult r = vkCreateFence(g_vk.dev, &fi, NULL, &seq_fence[created]);
++        vk_check_device_result("vkCreateFence", r);
++        if (r != VK_SUCCESS) {
++            LOG("[vk] GPU progress: vkCreateFence %s (%d); using timeline\n", vk_result_name(r), r);
++            fences = false;
++        } else created++;
++    }
++    atomic_store(&seq_fences_on, fences);
++    pthread_t th;
++    int pr = pthread_create(&th, NULL, seq_waiter, NULL);
++    if (!pr) pthread_detach(th);
++    if (!fences || pr) {
++        for (unsigned i = 0; i < created; i++) {
++            vkDestroyFence(g_vk.dev, seq_fence[i], NULL);
++            seq_fence[i] = VK_NULL_HANDLE;
++        }
++    }
++    atomic_store(&seq_thread, pr == 0);
++    LOG("[vk] GPU progress: %s (pthread_create=%d)\n", pr ? "timeline on caller"
++        : fences ? "fence per submit on waiter thread" : "timeline on waiter thread", pr);
+ }
++
++static bool seq_thread_on(void) {
++    pthread_once(&seq_once, seq_start);
++    return atomic_load(&seq_thread);
++}
++static const char *seq_driver_wait(void) {
++    return atomic_load(&seq_fences_on) ? "vkWaitForFences" : "vkWaitSemaphores";
++}
++static void seq_check_waiter(void) {
++    VkResult r = atomic_load(&seq_wait_error);
++    if (r != VK_SUCCESS) vk_stop_gpu(seq_driver_wait(), r, atomic_load(&seq_wait_failed), 0);
++}
++
+ static void seq_submitted(uint64_t s) {
+     if (!seq_thread_on()) return;
+     pthread_mutex_lock(&sw_m);
+@@ -264,39 +317,56 @@
+     pthread_cond_signal(&sw_cv);
+     pthread_mutex_unlock(&sw_m);
+ }
+-// The waiter thread has seen submission seq finish (false: it broke - device lost - or 10 s went by)
+-static bool seq_wait_done(uint64_t seq) {
+-#ifdef __ANDROID__
+-    WdMark wm = vk_wd_enter(WD_R_SEQ_WAIT, seq);  // (freeze watchdog)
+-#endif
++// Fences and timeline waits share the same bounded host wait and retain the driver's actual error.
++static VkResult seq_wait_done(uint64_t seq) {
+     struct timespec until;
+-    clock_gettime(CLOCK_REALTIME, &until);
++    clock_gettime(seq_clock, &until);
+     until.tv_sec += 10;
+     pthread_mutex_lock(&sw_m);
+-    int r = 0;
+-    while (atomic_load(&done_cached) < seq && !seq_thread_broken && r != ETIMEDOUT) r = pthread_cond_timedwait(&done_cv, &sw_m, &until);
+-    bool ok = atomic_load(&done_cached) >= seq;
++    int err = 0;
++    while (atomic_load(&done_cached) < seq && !atomic_load(&seq_wait_error) && !err)
++        err = pthread_cond_timedwait(&done_cv, &sw_m, &until);
++    VkResult result = atomic_load(&seq_wait_error);
++    bool done = atomic_load(&done_cached) >= seq;
+     pthread_mutex_unlock(&sw_m);
+-#ifdef __ANDROID__
+-    vk_wd_leave(wm);
+-#endif
+-    return ok;
++    if (err && err != ETIMEDOUT)
++        LOG("[vk] pthread_cond_timedwait failed: %d\n", err);
++    if (result != VK_SUCCESS) return result;
++    if (done) return VK_SUCCESS;
++    return err == ETIMEDOUT ? VK_TIMEOUT : VK_ERROR_UNKNOWN;
+ }
+-// The fence for submission seq, unsignalled: its slot's last user (seq - SEQ_FENCES) finished first
++
++// Reuse a fence only after its signal was seen and the host waiter left vkWaitForFences.
+ static VkFence seq_fence_for(uint64_t seq) {
+-    if (!seq_thread_on() || !seq_fences_on) return VK_NULL_HANDLE;
+-    if (seq > SEQ_FENCES && !seq_wait_done(seq - SEQ_FENCES)) return VK_NULL_HANDLE;
++    if (!seq_thread_on()) return VK_NULL_HANDLE;
++    seq_check_waiter();
++    if (!atomic_load(&seq_fences_on)) return VK_NULL_HANDLE;
++    if (seq > SEQ_FENCES) {
++        uint64_t previous = seq - SEQ_FENCES;
++        uint64_t start = SDL_GetTicksNS();
++        VkResult r = seq_wait_done(previous);
++        seq_check_waiter();
++        if (r != VK_SUCCESS) vk_stop_gpu("fence slot reuse", r, previous, SDL_GetTicksNS() - start);
++    }
+     VkFence f = seq_fence[seq % SEQ_FENCES];
+-    vkResetFences(g_vk.dev, 1, &f);
++    VkResult r = vkResetFences(g_vk.dev, 1, &f);
++    if (r != VK_SUCCESS) vk_stop_gpu("vkResetFences", r, seq, 0);
+     return f;
+ }
+ 
+ uint64_t vk_completed_seq(void) {
+-    if (seq_thread_on()) return atomic_load_explicit(&done_cached, memory_order_acquire);
+-    static int64_t every = -1;
++    vk_require_running();
++    if (seq_thread_on()) {
++        seq_check_waiter();
++        return atomic_load_explicit(&done_cached, memory_order_acquire);
++    }
++    static _Atomic int64_t cached_us = -1;
++    int64_t every = atomic_load_explicit(&cached_us, memory_order_relaxed);
+     if (every < 0) {
+         const char *e = getenv("LARECOMP_SEQ_CACHE_US");
+-        every = (e ? atoll(e) : 0) * 1000;
++        long long us = e ? atoll(e) : 0;
++        every = us > 0 && us <= INT64_MAX / 1000 ? us * 1000 : 0;
++        atomic_store_explicit(&cached_us, every, memory_order_relaxed);
+     }
+     uint64_t now = 0;
+     if (every) {
+@@ -307,9 +377,10 @@
+         if (at && now - at < (uint64_t)every) return atomic_load_explicit(&done_cached, memory_order_acquire);
+     }
+     uint64_t v = 0;
+-    vkGetSemaphoreCounterValue(g_vk.dev, g_vk.timeline, &v);
++    VkResult r = vkGetSemaphoreCounterValue(g_vk.dev, g_vk.timeline, &v);
++    if (r != VK_SUCCESS) vk_stop_gpu("vkGetSemaphoreCounterValue", r, 0, 0);
++    done_note(v);
+     if (every) {
+-        done_note(v);
+         atomic_store_explicit(&done_asked, now, memory_order_relaxed);
+         uint64_t c = atomic_load_explicit(&done_cached, memory_order_acquire);
+         if (v < c) v = c;
+@@ -346,6 +417,7 @@
+ #endif
+ 
+ void vk_wait_seq(uint64_t seq) {
++    vk_require_running();
+     if (!seq) { wait_why = NULL; return; }
+ #ifdef __ANDROID__
+     WdMark wd_mark = vk_wd_enter(WD_GPU_WAIT, seq);  // (freeze watchdog)
+@@ -353,10 +425,10 @@
+     VkSemaphoreWaitInfo wi = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &g_vk.timeline,
+                               .pValues = &seq};
+     uint64_t t0 = SDL_GetTicksNS();
+-    bool already_done = seq_thread_on() && atomic_load(&done_cached) >= seq;
+-    VkResult r = already_done ? VK_SUCCESS  // (finished already: no driver call)
+-                 : seq_thread_on() && seq_fences_on ? (seq_wait_done(seq) ? VK_SUCCESS  // (the waiter thread's word)
+-                                                       : seq_thread_broken ? VK_ERROR_DEVICE_LOST : VK_TIMEOUT)
++    bool has_waiter = seq_thread_on();
++    if (has_waiter) seq_check_waiter();
++    bool already_done = has_waiter && atomic_load(&done_cached) >= seq;
++    VkResult r = already_done ? VK_SUCCESS : has_waiter ? seq_wait_done(seq)
+                  : vkWaitSemaphores(g_vk.dev, &wi, 10ull * 1000000000ull);
+ #ifdef __ANDROID__
+     vk_wd_leave(wd_mark);
+@@ -369,17 +441,14 @@
+ #ifdef __ANDROID__
+     if (vk_timing_trace_on()) vk_timing_trace_wait(VK_TIMING_TIMELINE, SDL_GetTicksNS() - t0);
+ #endif
+-    if (r == VK_TIMEOUT) LOG("[vk] GPU did not finish submission %llu within 10 s (device lost?)\n", (unsigned long long)seq);
+-    else if (r == VK_SUCCESS) done_note(seq), cq_resolve_done(seq);  // (the game reads its timing counters after waiting)
++    if (has_waiter) seq_check_waiter();
++    if (r != VK_SUCCESS)
++        vk_stop_gpu(has_waiter ? seq_driver_wait() : "vkWaitSemaphores", r, seq, elapsed);
++    done_note(seq);
++    cq_resolve_done(seq);
+ #ifdef __ANDROID__
+-    if (r == VK_SUCCESS) gcopy_retire(seq);
++    gcopy_retire(seq);
+ #endif
+-    else {
+-        extern void vk_devlost_dump(void);
+-        vk_devlost_dump();
+-        vk_device_fault_report();
+-        FATAL("vkWaitSemaphores: %d (device lost)\n", r);
+-    }
+ }
+ 
+ uint64_t vk_pending_seq(void) { return submit_seq + 1; }
+@@ -387,18 +456,20 @@
+ // The freeze watchdog's look at the GPU's numbers: plain reads, no lock (the render thread may be stuck holding
+ // seq_lock). submit_age_ns: since the last submission was made.
+ void vk_wd_gpu_info(uint64_t *submitted, uint64_t *done, uint64_t *submit_age_ns, bool *waiter) {
+-    *submitted = __atomic_load_n(&submit_seq, __ATOMIC_RELAXED);
++    *submitted = atomic_load_explicit(&submit_seq, memory_order_relaxed);
+     *done = atomic_load_explicit(&done_cached, memory_order_relaxed);
+-    uint64_t t = __atomic_load_n(&last_submit_ns, __ATOMIC_RELAXED), now = SDL_GetTicksNS();
++    uint64_t t = atomic_load_explicit(&last_submit_ns, memory_order_relaxed), now = SDL_GetTicksNS();
+     *submit_age_ns = t && now > t ? now - t : 0;
+-    *waiter = seq_thread > 0 && !seq_thread_broken;
++    *waiter = atomic_load(&seq_thread) && !atomic_load(&seq_wait_error);
+ }
+ // What the driver says the timeline is at - asked from the watchdog's own helper thread only (it may not return);
+ // not with the waiter thread on fences: that signals no timeline, and on Turnip the read waits in the kernel.
+ uint64_t vk_wd_timeline_value(void) {
+     uint64_t v = 0;
+-    if (seq_thread > 0 && seq_fences_on) return 0;
+-    vkGetSemaphoreCounterValue(g_vk.dev, g_vk.timeline, &v);
++    if (atomic_load(&gpu_stopped) || (atomic_load(&seq_thread) && atomic_load(&seq_fences_on))) return 0;
++    VkResult r = vkGetSemaphoreCounterValue(g_vk.dev, g_vk.timeline, &v);
++    vk_check_device_result("vkGetSemaphoreCounterValue(watchdog)", r);
++    if (r != VK_SUCCESS) LOG("[watchdog] vkGetSemaphoreCounterValue: %s (%d)\n", vk_result_name(r), r);
+     return v;
+ }
+ #endif
+@@ -773,6 +844,7 @@
+         q->ts = false;
+         uint64_t se[2];
+         VkResult result = vkGetQueryPoolResults(g_vk.dev, q->pool, CQ_MAX, 2, sizeof se, se, 8, VK_QUERY_RESULT_64_BIT);
++        vk_check_device_result("vkGetQueryPoolResults", result);
+         if (result == VK_SUCCESS) {
+             double per = g_vk.props.limits.timestampPeriod;
+             int64_t s0 = (int64_t)((double)se[0] * per), s1 = (int64_t)((double)se[1] * per);
+@@ -816,6 +888,7 @@
+     if (!q->n) return;
+     uint64_t t[CQ_MAX];
+     VkResult result = vkGetQueryPoolResults(g_vk.dev, q->pool, 0, q->n, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT);
++    vk_check_device_result("vkGetQueryPoolResults", result);
+     if (result == VK_SUCCESS) {
+         double per = g_vk.props.limits.timestampPeriod;
+         int64_t cand = (int64_t)plat_now_ns() - (int64_t)((double)t[q->n - 1] * per);
+@@ -887,19 +960,19 @@
+ }
+ 
+ static Sub *sub(void) {
++    vk_require_running();
+     Sub *s = &subs[cur_sub];
+     if (s->seq != submit_seq + 1) {  // slot reused: its previous submission must be done
+         wait_why = "ring slot";
+         vk_wait_seq(s->seq);
+-        cq_resolve_done(s->seq);
+         if (s->ts) {  // (profiling) GPU time of that submission
+             uint64_t t[2];
+             if (vkGetQueryPoolResults(g_vk.dev, prof_qp, (uint32_t)cur_sub * 2, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] > t[0])
+                 prof_gpu += (uint64_t)((double)(t[1] - t[0]) * g_vk.props.limits.timestampPeriod);
+             s->ts = false;
+         }
+-        for (int i = 0; i < s->npools; i++) vkResetDescriptorPool(g_vk.dev, s->pools[i], 0);
+-        if (s->cpool) vkResetCommandPool(g_vk.dev, s->cpool, 0);
++        for (int i = 0; i < s->npools; i++) VK_CHECK(vkResetDescriptorPool(g_vk.dev, s->pools[i], 0));
++        if (s->cpool) VK_CHECK(vkResetCommandPool(g_vk.dev, s->cpool, 0));
+         s->cur_pool = 0;
+         s->seq = submit_seq + 1;
+         s->main_begun = s->upload_begun = false;
+@@ -1016,26 +1089,145 @@
+ #endif
+ static char gp_label[GP_MAX][112];
+ static uint32_t gp_draws[GP_MAX];
+-// LARECOMP_VK_DEVLOST_TRACE=1: the last 64 GPU operations, dumped on device loss (with LARECOMP_SYNC_SUBMIT=1 the
+-// dump ends with the command list that faulted).
+-static char dl_ring[64][128];
+-static unsigned dl_n;
+-static int dl_on = -1;
++// Render and compilation threads record into a bounded history. The fatal path does not wait for it.
++enum { DL_CAPACITY = 64 };
++static pthread_mutex_t dl_lock = PTHREAD_MUTEX_INITIALIZER;
++static pthread_once_t dl_once = PTHREAD_ONCE_INIT;
++static struct { uint64_t seq, ms; char text[128]; } dl_ring[DL_CAPACITY];
++static uint64_t dl_n;
++static int dl_on;
+ static bool m55_legacy_qcom(void);
++
++static void dl_init(void) {
++    const char *e = getenv("LARECOMP_VK_DEVLOST_TRACE");
++    dl_on = e ? atoi(e) : g_vk.m55_native_profile || m55_legacy_qcom();
++}
++
+ static void dl_note(const char *fmt, ...) {
+-    if (dl_on < 0) dl_on = getenv("LARECOMP_VK_DEVLOST_TRACE") ? atoi(getenv("LARECOMP_VK_DEVLOST_TRACE")) : m55_legacy_qcom();
++    pthread_once(&dl_once, dl_init);
+     if (!dl_on) return;
++    pthread_mutex_lock(&dl_lock);
++    unsigned slot = dl_n++ % DL_CAPACITY;
++    dl_ring[slot].seq = vk_pending_seq();
++    dl_ring[slot].ms = SDL_GetTicks();
+     va_list ap;
+     va_start(ap, fmt);
+-    vsnprintf(dl_ring[dl_n++ & 63], sizeof dl_ring[0], fmt, ap);
++    vsnprintf(dl_ring[slot].text, sizeof dl_ring[slot].text, fmt, ap);
+     va_end(ap);
++    pthread_mutex_unlock(&dl_lock);
+ }
+-void vk_dl_note_upload(void *img, uint32_t w, uint32_t h, uint32_t lv) { dl_note("  upload %p %ux%u lv%u", img, w, h, lv); }
+-void vk_devlost_dump(void) {
+-    if (!dl_on) return;
+-    LOG("[vk] last GPU operations before the device loss (oldest first):\n");
+-    for (unsigned i = dl_n > 64 ? dl_n - 64 : 0; i < dl_n; i++) LOG("[vk]   %s\n", dl_ring[i & 63]);
++
++void vk_dl_note_upload(void *img, uint32_t w, uint32_t h, uint32_t lv) {
++    dl_note("upload image=%p %ux%u mip=%u", img, w, h, lv);
++}
++
++static void dl_dump(FILE *out) {
++    if (pthread_mutex_trylock(&dl_lock)) {
++        fprintf(out, "[vk] GPU event history busy\n");
++        return;
++    }
++    uint64_t start = dl_n > DL_CAPACITY ? dl_n - DL_CAPACITY : 0;
++    for (uint64_t i = start; i < dl_n; ++i) {
++        unsigned slot = i % DL_CAPACITY;
++        fprintf(out, "[vk] %llu ms seq=%llu %s\n", (unsigned long long)dl_ring[slot].ms,
++                (unsigned long long)dl_ring[slot].seq, dl_ring[slot].text);
++    }
++    pthread_mutex_unlock(&dl_lock);
++}
++
++const char *vk_result_name(VkResult result) {
++    switch (result) {
++    case VK_SUCCESS: return "VK_SUCCESS";
++    case VK_NOT_READY: return "VK_NOT_READY";
++    case VK_TIMEOUT: return "VK_TIMEOUT";
++    case VK_INCOMPLETE: return "VK_INCOMPLETE";
++    case VK_ERROR_DEVICE_LOST: return "VK_ERROR_DEVICE_LOST";
++    case VK_ERROR_OUT_OF_HOST_MEMORY: return "VK_ERROR_OUT_OF_HOST_MEMORY";
++    case VK_ERROR_OUT_OF_DEVICE_MEMORY: return "VK_ERROR_OUT_OF_DEVICE_MEMORY";
++    case VK_ERROR_INITIALIZATION_FAILED: return "VK_ERROR_INITIALIZATION_FAILED";
++    case VK_ERROR_OUT_OF_POOL_MEMORY: return "VK_ERROR_OUT_OF_POOL_MEMORY";
++    case VK_ERROR_FRAGMENTED_POOL: return "VK_ERROR_FRAGMENTED_POOL";
++    case VK_ERROR_OUT_OF_DATE_KHR: return "VK_ERROR_OUT_OF_DATE_KHR";
++    case VK_ERROR_SURFACE_LOST_KHR: return "VK_ERROR_SURFACE_LOST_KHR";
++    case VK_SUBOPTIMAL_KHR: return "VK_SUBOPTIMAL_KHR";
++    case VK_ERROR_UNKNOWN: return "VK_ERROR_UNKNOWN";
++    default: return "VkResult";
++    }
++}
++
++static void gpu_failure(FILE *out, const char *operation, VkResult result, uint64_t seq, uint64_t elapsed_ns) {
++    uint64_t submitted = atomic_load(&submit_seq), done = atomic_load(&done_cached);
++    fprintf(out, "[vk] %s: %s (%d), wait %.2f ms, target=%llu submitted=%llu completed-observed=%llu pending-submits=%llu\n",
++            operation, vk_result_name(result), result, elapsed_ns / 1e6, (unsigned long long)seq,
++            (unsigned long long)submitted, (unsigned long long)done, (unsigned long long)(submitted > done ? submitted - done : 0));
++    fprintf(out, "[vk] GPU=%s vendor=%#x device=%#x api=%#x driver-version=%#x profile=%u "
++            "wait-mode=%s phase=%u last-present-interval=%.2f ms\n",
++            g_vk.props.deviceName, g_vk.props.vendorID, g_vk.props.deviceID, g_vk.props.apiVersion, g_vk.props.driverVersion,
++            (unsigned)g_vk.m55_native_profile, atomic_load(&seq_thread) ? seq_driver_wait() : "caller timeline",
++            atomic_load(&gpu_loading_phase), atomic_load(&gpu_frame_interval) / 1e6);
++    fprintf(out, "[vk] last VMA sample: usage=%llu MiB budget=%llu MiB allocations=%llu MiB (%s)\n",
++            (unsigned long long)(atomic_load(&gpu_usage) >> 20), (unsigned long long)(atomic_load(&gpu_budget) >> 20),
++            (unsigned long long)(atomic_load(&gpu_allocation) >> 20), g_vk.memory_budget ? "driver budget" : "allocator estimate");
++    dl_dump(out);
++    fflush(out);
++}
++
++void vk_require_running(void) {
++    // A different thread is preserving the failure and will terminate the process.
++    while (atomic_load_explicit(&gpu_stopped, memory_order_acquire))
++        plat_sleep_until_ns(plat_now_ns() + 1000000000ull);
++}
++
++void vk_stop_gpu(const char *operation, VkResult result, uint64_t seq, uint64_t elapsed_ns) {
++    int expected = VK_SUCCESS;
++    if (!atomic_compare_exchange_strong(&gpu_stopped, &expected, result)) vk_require_running();
++    gpu_failure(stderr, operation, result, seq, elapsed_ns);
++#ifdef __ANDROID__
++    mkdir("cache", 0755);
++    FILE *out = fopen("cache/m55-vulkan-failure.txt.tmp", "w");
++    if (out) {
++        gpu_failure(out, operation, result, seq, elapsed_ns);
++        bool written = !ferror(out) && fsync(fileno(out)) == 0;
++        if (fclose(out)) written = false;
++        if (written) rename("cache/m55-vulkan-failure.txt.tmp", "cache/m55-vulkan-failure.txt");
++    }
++#endif
++    if (result == VK_ERROR_DEVICE_LOST) vk_device_fault_report();
++    FATAL("Vulkan %s: %s (%d), submission %llu\n", operation, vk_result_name(result), result, (unsigned long long)seq);
++}
++
++#ifdef __ANDROID__
++void vk_m55_note_present(uint64_t now) {
++    static uint64_t previous;
++    if (previous && now > previous) atomic_store(&gpu_frame_interval, now - previous);
++    previous = now;
++}
++
++static void sample_gpu_budget(void) {
++    static uint64_t sampled;
++    uint64_t now = SDL_GetTicks();
++    if (sampled && now - sampled < 1000) return;
++    sampled = now;
++    VmaBudget budget[VK_MAX_MEMORY_HEAPS];
++    const VkPhysicalDeviceMemoryProperties *mp;
++    vmaGetMemoryProperties(g_vk.vma, &mp);
++    vmaGetHeapBudgets(g_vk.vma, budget);
++    uint64_t usage = 0, capacity = 0, allocation = 0;
++    bool pressure = false;
++    for (uint32_t i = 0; i < mp->memoryHeapCount; i++) {
++        usage += budget[i].usage;
++        capacity += budget[i].budget;
++        allocation += budget[i].statistics.allocationBytes;
++        if (g_vk.memory_budget && (mp->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && budget[i].budget &&
++            budget[i].usage >= budget[i].budget - budget[i].budget / 8) pressure = true;
++    }
++    atomic_store(&gpu_usage, usage);
++    atomic_store(&gpu_budget, capacity);
++    atomic_store(&gpu_allocation, allocation);
++    bool previous = atomic_exchange(&gpu_memory_pressure, pressure);
++    if (previous != pressure) dl_note("memory budget pressure %s", pressure ? "active" : "cleared");
+ }
++#endif
+ static void gp_mark(VkCommandBuffer cb, const char *fmt, ...) {
+     if (!g_gpuprof_frame || gp_n >= GP_MAX - 1) return;
+     if (!gp_qp) {
+@@ -1077,6 +1269,7 @@
+ 
+ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra) {
+     (void)extra;
++    vk_require_running();
+     vk_end_pass();
+     Sub *s = sub();
+     if (!s->main_begun && !s->upload_begun && !wait && !signal) return;
+@@ -1132,21 +1325,46 @@
+     }
+     {
+         PROF_T0();
+-        dl_note("submit %llu", (unsigned long long)submit_seq + 1);
++        uint64_t candidate = vk_pending_seq();
++#ifdef __ANDROID__
++        if (g_vk.m55_native_profile) {
++            sample_gpu_budget();
++            unsigned limit = atomic_load(&gpu_memory_pressure) || pending_staging_bytes >= (32ull << 20) ? 2 : 3;
++            uint64_t done = atomic_load(&done_cached);
++            if (candidate > limit && candidate - limit > done) {
++                wait_why = "M55 submission budget";
++                vk_wait_seq(candidate - limit);
++            }
++        }
++#endif
++        VkFence fence = seq_fence_for(candidate);
++        dl_note("submit cb=%d upload=%u acquire=%u present=%u timeline=%u fence=%u draws=%u dispatch=%u staging=%llu KiB",
++                n, (unsigned)s->upload_begun, wait != VK_NULL_HANDLE, signal != VK_NULL_HANDLE,
++                si.signalSemaphoreInfoCount > (signal != VK_NULL_HANDLE), fence != VK_NULL_HANDLE,
++                pending_draws, pending_dispatches, (unsigned long long)(pending_staging_bytes >> 10));
+ #ifdef __ANDROID__
+         uint64_t trace_start = vk_timing_trace_on() ? SDL_GetTicksNS() : 0;
+ #endif
+ #ifdef __ANDROID__
+         WdMark wd_mark = vk_wd_enter(WD_R_SUBMIT, submit_seq + 1);  // (freeze watchdog; seq_fence_for may wait inside it)
+ #endif
+-        VkResult sr = vkQueueSubmit2(g_vk.queue, 1, &si, seq_fence_for(submit_seq + 1));  // (the waiter thread's)
++        uint64_t submitted_at = SDL_GetTicksNS();
++        VkResult sr = vkQueueSubmit2(g_vk.queue, 1, &si, fence);
+ #ifdef __ANDROID__
+         vk_wd_leave(wd_mark);
+         tl_add((int64_t)plat_now_ns(), wait || signal ? "render: submitted (present)" : "render: submitted", submit_seq + 1, 0);
+         if (trace_start) vk_timing_trace_wait(VK_TIMING_SUBMIT, SDL_GetTicksNS() - trace_start);
+ #endif
+-        if (sr == VK_ERROR_DEVICE_LOST) vk_devlost_dump();
+-        VK_CHECK(sr);
++        if (sr != VK_SUCCESS)
++            vk_stop_gpu(
++#ifdef __ANDROID__
++                        g_vk.sync2 ? "vkQueueSubmit2" : "vkQueueSubmit",
++#else
++                        "vkQueueSubmit2",
++#endif
++                        sr, candidate, SDL_GetTicksNS() - submitted_at);
++        pending_staging_bytes = 0;
++        pending_draws = pending_dispatches = 0;
+         PROF_ADD(prof_submit);
+     }
+     pthread_mutex_lock(&seq_lock);
+@@ -1240,6 +1458,8 @@
+         VkDescriptorSet set;
+         VkResult r = vkAllocateDescriptorSets(g_vk.dev, &ai, &set);
+         if (r == VK_SUCCESS) return set;
++        if (r != VK_ERROR_OUT_OF_POOL_MEMORY && r != VK_ERROR_FRAGMENTED_POOL)
++            vk_stop_gpu("vkAllocateDescriptorSets", r, vk_pending_seq(), 0);
+         s->cur_pool++;
+     }
+ }
+@@ -1282,10 +1502,10 @@
+     }
+     return low;
+ }
+-#define CHUNK_SIZE (vk_low_ram() ? 16ull << 20 : 64ull << 20)
++#define CHUNK_SIZE ((vk_low_ram() ? 16ull : g_vk.m55_native_profile ? 32ull : 64ull) << 20)
+ #define RING_KEEP (vk_low_ram() ? 2 : 4)
+ #ifdef __ANDROID__
+-static bool mali_transient_trim;
++static bool transient_trim;
+ #endif
+ typedef struct {
+     VkBuffer buf;
+@@ -1300,7 +1520,9 @@
+ static int nchunks, active = -1;
+ 
+ static int new_chunk(uint64_t size) {
+-    chunks = realloc(chunks, (nchunks + 1) * sizeof *chunks);
++    Chunk *grown = realloc(chunks, (nchunks + 1) * sizeof *chunks);
++    if (!grown) vk_stop_gpu("transient staging metadata", VK_ERROR_OUT_OF_HOST_MEMORY, vk_pending_seq(), 0);
++    chunks = grown;
+     Chunk *c = &chunks[nchunks];
+     memset(c, 0, sizeof *c);
+     VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size,
+@@ -1309,6 +1531,8 @@
+                                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+     VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO,
+                                   .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT};
++    // Spans are written directly and reused across submissions. A coherent memory type is required here.
++    ai.requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+     if (getenv("LARECOMP_VK_RING_SYSMEM")) ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;  // (test: a GPU without resizable BAR)
+     VmaAllocationInfo info;
+     VK_CHECK(vmaCreateBuffer(g_vk.vma, &bi, &ai, &c->buf, &c->mem, &info));
+@@ -1335,7 +1559,7 @@
+     // Age by seconds even at low frame rates. A loading burst can leave the active chunk oversized and the
+     // normal allocator may never visit its slow path again. The submission sequence protects even that chunk.
+     static uint32_t last_check;
+-    if (!mali_transient_trim || !nchunks || last_check == g_exec_s) return;
++    if (!transient_trim || !nchunks || last_check == g_exec_s) return;
+     last_check = g_exec_s;
+     uint64_t target = CHUNK_SIZE, done = 0, freed = 0;
+     int regular = 0;
+@@ -1353,13 +1577,14 @@
+         ring_remove(i);
+     }
+     if (freed)
+-        LOG("[mali-ring] retired %llu MiB of idle transient buffers; %d chunks left\n",
++        LOG("[vk-ring] retired %llu MiB of idle transient buffers; %d chunks left\n",
+             (unsigned long long)(freed >> 20), nchunks);
+ #endif
+ }
+ 
+ VkSpan vk_transient(uint64_t size, uint64_t align) {
+     if (align < 16) align = 16;
++    pending_staging_bytes += size;
+     uint64_t pending = vk_pending_seq();
+     if (active >= 0) {
+         Chunk *c = &chunks[active];
+@@ -1368,7 +1593,7 @@
+             c->used = off + size;
+             c->seq = pending;
+ #ifdef __ANDROID__
+-            if (mali_transient_trim) c->used_s = g_exec_s;
++            if (transient_trim) c->used_s = g_exec_s;
+ #endif
+             stat_upload_bytes += size;
+             return (VkSpan){c->buf, off, c->ptr + off};
+@@ -1382,7 +1607,7 @@
+     uint64_t now = renderer_present_count();
+     bool size_aware = false;
+ #ifdef __ANDROID__
+-    size_aware = mali_transient_trim;
++    size_aware = transient_trim;
+ #endif
+     if (!size_aware) {
+         for (int i = nchunks - 1; i >= 0 && nchunks > RING_KEEP; i--) {
+@@ -1402,7 +1627,7 @@
+     chunks[pick].seq = pending;
+     chunks[pick].frame = now;
+ #ifdef __ANDROID__
+-    if (mali_transient_trim) chunks[pick].used_s = g_exec_s;
++    if (transient_trim) chunks[pick].used_s = g_exec_s;
+ #endif
+     stat_upload_bytes += size;
+     return (VkSpan){chunks[pick].buf, 0, chunks[pick].ptr};
+@@ -1433,7 +1658,7 @@
+ 
+ // The readback's first size bytes as the GPU wrote them, once its submission is done (no-op on coherent memory)
+ void vk_readback_ready(uint64_t size) {
+-    if (rb_mem) vmaInvalidateAllocation(g_vk.vma, rb_mem, 0, size);
++    if (rb_mem) VK_CHECK(vmaInvalidateAllocation(g_vk.vma, rb_mem, 0, size));
+ }
+ 
+ VkSpan vk_transient_copy(const void *data, uint64_t size, uint64_t align) {
+@@ -1741,7 +1966,10 @@
+ #ifdef __ANDROID__
+     n = cores / 2;
+     if (n > 4) n = 4;  // leave CPU capacity for the game and Vulkan translation
+-    if (m55_native_hybrid() && n > 2) n = 2;
++    if (m55_native_hybrid()) {
++        int limit = g_vk.m55_native_profile && (cores <= 6 || vk_low_ram()) ? 1 : 2;
++        if (n > limit) n = limit;
++    }
+ #endif
+     const char *workers = getenv("LARECOMP_SHADER_WORKERS");
+     if (workers) n = atoi(workers);
+@@ -2200,13 +2428,19 @@
+ #ifdef __ANDROID__
+     extern void vk_memfd_probe(void);
+     vk_memfd_probe();  // (LARECOMP_MEMFD_PROBE=1: memfd_probe.c)
++    const char *split = getenv("LARECOMP_M55_SPLIT_UPLOADS");
++    m55_split_uploads = g_vk.m55_native_profile && (!split || atoi(split) != 0);
++    if (g_vk.m55_native_profile)
++        LOG("[M55 V5.4] Adreno 644 / Qualcomm Vulkan 1.1: 3 submissions, 2 under upload or heap pressure; safe-boundary upload splits %s\n",
++            m55_split_uploads ? "enabled" : "disabled by override");
++    pthread_once(&dl_once, dl_init);
+     init_mali_tile_split();
+     gcopy_mode = !g_vk.host_import && !getenv("LARECOMP_VK_NO_GCOPY");
+     if (gcopy_mode) LOG("[vk] no heap import: shader global memory through CPU copies\n");
+     bool trim = false;
+-    mali_transient_trim = vk_compat_parse_env_bool(getenv("LARECOMP_MALI_TRANSIENT_TRIM"), &trim) &&
+-                          trim && vk_driver_is_mali();
+-    if (mali_transient_trim) LOG("[mali-ring] periodic trim enabled\n");
++    transient_trim = g_vk.m55_native_profile ||
++        (vk_compat_parse_env_bool(getenv("LARECOMP_MALI_TRANSIENT_TRIM"), &trim) && trim && vk_driver_is_mali());
++    if (transient_trim) LOG("[vk-ring] periodic retirement of completed staging chunks enabled\n");
+     // (for good, without placed memory: the vertex cache and the texture checks fed by write tracking - vc_flush)
+     // (nor with an exported file to map there: vk_heap_place turns it on if that fails)
+     extern bool vk_heap_file_asked(void);
+@@ -2492,7 +2726,7 @@
+ #endif
+     for (int r = 0; r < nready; r++) {
+         WbEntry *e = &wb_ent[ready[r]];
+-        vmaInvalidateAllocation(g_vk.vma, wb_mem, (VkDeviceSize)e->off, e->size);
++        VK_CHECK(vmaInvalidateAllocation(g_vk.vma, wb_mem, (VkDeviceSize)e->off, e->size));
+         if (e->pitch)
+             for (uint32_t y = 0; y < e->hb; y++)
+                 memcpy((uint8_t *)(uintptr_t)(e->addr + y * e->pitch), wb_ptr + (size_t)e->off + (size_t)y * e->wb * e->bpb, (size_t)e->wb * e->bpb);
+@@ -3224,7 +3458,8 @@
+         pi.pNext = rinfo.pNext, pi.renderPass = crp;
+     }
+     VkPipeline p = VK_NULL_HANDLE;
+-    if (vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &p) != VK_SUCCESS) LOG("[vk] clear pipeline failed\n");
++    if (vk_check_device_result("vkCreateGraphicsPipelines",
++                               vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &p)) != VK_SUCCESS) LOG("[vk] clear pipeline failed\n");
+     if (!p) return VK_NULL_HANDLE;
+     clear_tab[slot].key = key;
+     clear_tab[slot].pipe = p;
+@@ -4518,14 +4753,16 @@
+     if (g_vk.exec_stats && !cache_only) pi.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
+     if (!cache_only) {  // LARECOMP_LOG_PIPE=1: each pipeline's shaders before the driver compiles them (a crash in its compiler: the
+         // last line names the pair; their sources with LARECOMP_SAVE_MSL, build/glsl/<address>_vs|fs.glsl)
+-        static int logp = -1;
+-        if (logp < 0) logp = getenv("LARECOMP_LOG_PIPE") != NULL;
+-        if (logp) LOG("[pipe] compiling vs %llx fs %llx\n", (unsigned long long)k->prog->code[0], (unsigned long long)k->prog->code[1]);
++        if (getenv("LARECOMP_LOG_PIPE")) LOG("[pipe] compiling vs %llx fs %llx\n", (unsigned long long)k->prog->code[0], (unsigned long long)k->prog->code[1]);
+     }
+ #endif
+     long long mg0 = vk_mnow();
+     VkPipeline pipe = VK_NULL_HANDLE;
++    vk_require_running();
+     VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &pipe);
++    if (!cache_only && r != VK_SUCCESS)
++        dl_note("graphics pipeline build: %s (%d)", vk_result_name(r), r);
++    vk_check_device_result("vkCreateGraphicsPipelines", r);
+     if (cache_only && r != VK_SUCCESS) {
+         if (pipe != VK_NULL_HANDLE) vkDestroyPipeline(g_vk.dev, pipe, NULL);
+         return false;
+@@ -4535,9 +4772,9 @@
+     vk_mgrow_add(MG_GPIPE, mg0);
+     if (!cache_only) {  // LARECOMP_PIPE_FAIL_OOM=<n>: the n-th to (n+19)-th pipelines built fail once as out of device memory (a test of
+         // the retry, #520; twenty, so some of them are drawn again)
+-        static long fail_at = -1;
+         static _Atomic long built;
+-        if (fail_at < 0) fail_at = getenv("LARECOMP_PIPE_FAIL_OOM") ? atol(getenv("LARECOMP_PIPE_FAIL_OOM")) : 0;
++        const char *fail_env = getenv("LARECOMP_PIPE_FAIL_OOM");
++        long fail_at = fail_env ? atol(fail_env) : 0;
+         long nth = fail_at > 0 && r == VK_SUCCESS ? atomic_fetch_add(&built, 1) + 1 : 0;
+         if (nth && nth >= fail_at && nth < fail_at + 20) {
+             vkDestroyPipeline(g_vk.dev, pp->pipe, NULL);
+@@ -6603,7 +6840,7 @@
+     VmaAllocation a[GA_NDIRTY];
+     VkDeviceSize o[GA_NDIRTY], sz[GA_NDIRTY];
+     for (int i = 0; i < ga_ndirty; i++) a[i] = ga_mem, o[i] = ga_dirty[i].lo, sz[i] = ga_dirty[i].hi - ga_dirty[i].lo;
+-    vmaFlushAllocations(g_vk.vma, (uint32_t)ga_ndirty, a, o, sz);
++    VK_CHECK(vmaFlushAllocations(g_vk.vma, (uint32_t)ga_ndirty, a, o, sz));
+     ga_ndirty = 0;
+ }
+ 
+@@ -6619,7 +6856,7 @@
+ 
+ // The GPU's stores in the arena at p, once their submission is done, before the CPU reads them
+ static void ga_invalidate(const void *p, uint64_t len) {
+-    if (ga_noncoherent) vmaInvalidateAllocation(g_vk.vma, ga_mem, (VkDeviceSize)((const uint8_t *)p - ga_ptr), len);
++    if (ga_noncoherent) VK_CHECK(vmaInvalidateAllocation(g_vk.vma, ga_mem, (VkDeviceSize)((const uint8_t *)p - ga_ptr), len));
+ }
+ static uint64_t stat_gres_fail[5];  // (fell back to the plain copies: 0 no entry/space, 1 table full, 2 ring, 3 too big;
+                                      // 4 not a fall-back: a learned range left out for lack of table slots)
+@@ -8095,7 +8332,11 @@
+                                       .layout = cp->p.layout};
+     long long mg0 = vk_mnow();
+     uint64_t m55_cs_t2 = m55_cs_t0 ? plat_now_ns() : 0;
++    vk_require_running();
+     VkResult r = vkCreateComputePipelines(g_vk.dev, g_vk.pcache, 1, &ci, NULL, &cp->pipe);
++    if (r != VK_SUCCESS)
++        dl_note("compute pipeline code=%llx: %s (%d)", (unsigned long long)cp->code_addr, vk_result_name(r), r);
++    vk_check_device_result("vkCreateComputePipelines", r);
+     vk_mgrow_add(MG_CPIPE, mg0);
+     if (m55_cs_t0) {
+         uint64_t dt = plat_now_ns() - m55_cs_t2;
+@@ -8104,6 +8345,10 @@
+     }
+     atomic_fetch_add(&stat_compiles, 1);
+     if (r == VK_SUCCESS) atomic_fetch_add(&live_cpipes, 1);
++    else if (cp->pipe) {
++        vkDestroyPipeline(g_vk.dev, cp->pipe, NULL);
++        cp->pipe = VK_NULL_HANDLE;
++    }
+     if (r != VK_SUCCESS || getenv("LARECOMP_LOG_CS_PIPELINES"))
+         LOG("[compute] pipeline %llx: result %d, local %ux%ux%u, %zu SPIR-V words, %d bindings\n",
+             (unsigned long long)cp->code_addr, r, cp->local[0], cp->local[1], cp->local[2], n, cp->p.nbinds);
+@@ -8197,7 +8442,7 @@
+         return cp;
+     }
+ #endif
+-    run_job(build_compute, cp);
++    run_job_ex(build_compute, cp, g_vk.m55_native_profile);
+     return cp;
+ }
+ 
+@@ -8317,6 +8562,7 @@
+         cs_snap_finish(cb, cp->si->uses_gmem_store);
+         if (cp->si->uses_gmem_store) vc_mark_sbufs(5), note_gmem_store(5);
+         stat_dispatches++;
++        pending_dispatches++;
+         dchain = false;
+         dchain_cb = cb;
+         return;
+@@ -8343,6 +8589,7 @@
+     }
+     if (cp->si->uses_gmem_store) vc_mark_sbufs(5), note_gmem_store(5);
+     stat_dispatches++;
++    pending_dispatches++;
+ #ifdef __ANDROID__
+     dchain = !gfast_n && vk_cmd() == cb && dchain_ok();
+ #endif
+@@ -9447,6 +9694,7 @@
+     if (g_debug_frame) pick_after_draw();
+     pass_written |= draw_w;
+     stat_draws++;
++    pending_draws++;
+     cum_draws++;
+     if (g_gpuprof_frame && gp_n) {
+         if (!gp_draws[gp_n - 1]) {  // first draw of the row: its fragment shader hash
+@@ -9958,7 +10206,8 @@
+         pi.pNext = ri.pNext, pi.renderPass = crp;
+     }
+     VkPipeline p = VK_NULL_HANDLE;
+-    if (vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &p) != VK_SUCCESS || !p) {
++    if (vk_check_device_result("vkCreateGraphicsPipelines",
++                               vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &p)) != VK_SUCCESS || !p) {
+         LOG("[vk] present pipeline failed\n");
+         return VK_NULL_HANDLE;
+     }
+@@ -10032,7 +10281,8 @@
+         pi.pNext = ri.pNext, pi.renderPass = crp;
+     }
+     VkPipeline p = VK_NULL_HANDLE;
+-    if (vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &p) != VK_SUCCESS || !p) {
++    if (vk_check_device_result("vkCreateGraphicsPipelines",
++                               vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &p)) != VK_SUCCESS || !p) {
+         LOG("[vk] post pipeline failed\n");
+         return VK_NULL_HANDLE;
+     }
+@@ -10462,6 +10712,15 @@
+             if (dchain_after) vk_full_barrier(vk_cmd());
+             dchain_after = false;
+         }
++#ifdef __ANDROID__
++        if (m55_split_uploads && !in_pass && !depth &&
++            (r->op == CMD_DISPATCH || r->op == CMD_DRAW_ARRAYS || r->op == CMD_DRAW_ELEMENTS) &&
++            pending_staging_bytes >= ((atomic_load(&gpu_memory_pressure) ? 16ull : 32ull) << 20) &&
++            !no_chunks_now()) {
++            dl_note("split: transient upload budget reached");
++            renderer_submit();
++        }
++#endif
+         switch (r->op) {
+         case CMD_END: return;
+         case CMD_JUMP: p = r->x[0]; continue;
+@@ -10785,6 +11044,10 @@
+ #endif
+ #ifdef __ANDROID__
+     if (prewarm_enabled()) prewarm_tick();
++    extern bool framepace_on_title(void);
++    // Renderer classification: 1 title, 2 loading profile, 3 scene seen, 0 unknown.
++    unsigned phase = framepace_on_title() ? 1 : pw_loading ? 2 : g_scene_frame ? 3 : 0;
++    if (phase != atomic_exchange(&gpu_loading_phase, phase)) dl_note("phase=%u", phase);
+ #endif
+     PROF_T0();
+ #ifdef __ANDROID__
+--- a/runtime/nvn/vulkan/shaders.c
++++ b/runtime/nvn/vulkan/shaders.c
+@@ -206,7 +206,9 @@
+     extern long long vk_mnow(void);
+     extern void vk_mgrow_add(int what, long long since);
+     long long mg0 = vk_mnow();
++    vk_require_running();
+     VkResult result = vkCreateShaderModule(g_vk.dev, &ci, NULL, &m);
++    vk_check_device_result("vkCreateShaderModule", result);
+     vk_mgrow_add(0, mg0);  // (exec.c MG_MODULE)
+     if (result != VK_SUCCESS) LOG("[shader] vkCreateShaderModule failed: %d (%zu words)\n", result, nwords);
+     return result == VK_SUCCESS ? m : VK_NULL_HANDLE;
+--- a/runtime/nvn/vulkan/textures.c
++++ b/runtime/nvn/vulkan/textures.c
+@@ -751,6 +751,7 @@
+     extern void vk_mgrow_add(int what, long long since);
+     long long mg0 = vk_mnow();
+     VkResult r = vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL);
++    vk_check_device_result("vmaCreateImage", r);
+     vk_mgrow_add(3, mg0);  // (exec.c MG_IMAGE)
+     if (r != VK_SUCCESS) {
+         LOG("[vk] image creation failed (%d): nvn fmt %#x %ux%ux%u target %u\n", r, t->format, t->width, t->height, t->depth, t->target);
+@@ -1114,7 +1115,7 @@
+     VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+     VkImage img;
+     VmaAllocation mem;
+-    if (vmaCreateImage(g_vk.vma, &ci, &ai, &img, &mem, NULL) != VK_SUCCESS) return;
++    if (vk_check_device_result("vmaCreateImage", vmaCreateImage(g_vk.vma, &ci, &ai, &img, &mem, NULL)) != VK_SUCCESS) return;
+     vk_image_init_layout(cb, img, VK_IMAGE_ASPECT_COLOR_BIT);
+     uint32_t lv = rg.imageSubresource.mipLevel, layer = rg.imageSubresource.baseArrayLayer;
+     rg.imageSubresource.mipLevel = 0;
+@@ -1950,7 +1951,8 @@
+                             .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                      VK_IMAGE_USAGE_TRANSFER_DST_BIT};  // (bc_shadow_fill)
+     VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+-    if (!(s->drawn = calloc(nslices, 1)) || vmaCreateImage(g_vk.vma, &ci, &ai, &i->image, &i->mem, NULL) != VK_SUCCESS) {
++    if (!(s->drawn = calloc(nslices, 1)) ||
++        vk_check_device_result("vmaCreateImage", vmaCreateImage(g_vk.vma, &ci, &ai, &i->image, &i->mem, NULL)) != VK_SUCCESS) {
+         static int nfail;
+         if (nfail++ < 4) LOG("[vk] BC %ux%ux%u drawn into as %d: no shadow image\n", t->width, t->height, t->depth, vf);
+         free(s->drawn);
+--- a/runtime/nvn/vulkan/vk.h
++++ b/runtime/nvn/vulkan/vk.h
+@@ -24,16 +24,27 @@
+ #include "../maxwell/shader.h"
+ 
+ void vk_device_fault_report(void);
++const char *vk_result_name(VkResult result);
++void vk_require_running(void);
++void vk_stop_gpu(const char *operation, VkResult result, uint64_t seq, uint64_t elapsed_ns)
++    __attribute__((noreturn));
++static inline VkResult vk_check_device_result(const char *operation, VkResult result) {
++    if (result == VK_ERROR_DEVICE_LOST) vk_stop_gpu(operation, result, 0, 0);
++    return result;
++}
+ #include "watchdog.h"
+ #ifdef __ANDROID__
+ void vk_android_load(void);  // android_driver.c: the Vulkan driver (adrenotools / system) into volk
+ const char *vk_driver_rejected(void);  // (the chosen driver package the system's stood in for; "" none)
+ void vk_wait_ready(void);    // device.c: until the device exists (the window's thread makes it)
+ #endif
+-#define VK_CHECK(x) do { VkResult r_ = (x); if (r_ != VK_SUCCESS) { if (r_ == VK_ERROR_DEVICE_LOST) vk_device_fault_report(); \
+-    FATAL("%s failed: %d (%s:%d)\n", #x, r_, __FILE__, __LINE__); } } while (0)
+-// The most swapchain images the renderer keeps (one view and one present semaphore each): it asks for few, but drivers
+-// may make more - a Mali-G57's made 12 (issue #1)
++#define VK_CHECK(x) do { \
++    vk_require_running(); \
++    VkResult r_ = (x); \
++    if (r_ != VK_SUCCESS) vk_stop_gpu(#x, r_, 0, 0); \
++} while (0)
++
++// The runtime tracks a view and a present semaphore for each swapchain image.
+ #define VK_MAX_SWAP_IMAGES 16
+ 
+ typedef struct {
+@@ -45,6 +56,7 @@
+     VmaAllocator vma;
+     VkPhysicalDeviceProperties props;
+     VkPipelineCache pcache;
++    bool m55_native_profile, memory_budget;
+     VkSemaphore timeline;      // value = last completed submission number
+     VkCommandPool pool;        // render thread only
+     bool custom_border, divisor, host_import, shader_int64;
+--- a/runtime/nvn/vulkan/watchdog.c
++++ b/runtime/nvn/vulkan/watchdog.c
+@@ -110,8 +110,6 @@
+     uint64_t v = vk_wd_timeline_value();
+     LOG("[watchdog] the driver's timeline semaphore reads %llu\n", (unsigned long long)v);
+     fflush(stderr);
+-    vk_device_fault_probe();
+-    fflush(stderr);
+     return NULL;
+ }
+ 
+--- a/runtime/nvn/vulkan/watchdog.h
++++ b/runtime/nvn/vulkan/watchdog.h
+@@ -20,5 +20,4 @@
+ uint64_t vk_wd_timeline_value(void);            // exec.c: asks the driver
+ uint64_t vk_wd_frames_done(void);               // device.c: presents the render thread finished
+ uint64_t vk_wd_frames_asked(void);              // device.c: presents the game's thread handed over
+-void vk_device_fault_probe(void);               // device.c: the fault report, on demand
+ #endif
+--- a/tools/test_android_upload_caches.py
++++ b/tools/test_android_upload_caches.py
+@@ -14,7 +14,11 @@
+ textures = (ROOT / 'runtime/nvn/vulkan/textures.c').read_text()
+ execution = (ROOT / 'runtime/nvn/vulkan/exec.c').read_text()
+ texture_helpers = textures[textures.index('static uint8_t *upload_scratch;'):textures.index('uint64_t prof_tex_checks,')]
+-arena_helper = execution[execution.index('static uint64_t ga_load_copy('):execution.index('static bool gres_prepare(')]
++arena_start = execution.find("enum { M55_GA_SETS")
++if arena_start < 0:
++    arena_start = execution.index("static uint64_t ga_load_copy(")
++arena_fn = execution.index("static uint64_t ga_load_copy(", arena_start)
++arena_helper = execution[arena_start:execution.index("\n}", arena_fn) + 2]
+ preamble = r"""
+ typedef unsigned long long uint64_t;
+ typedef unsigned int size_t;
+@@ -52,6 +56,11 @@
+ #define HEAP_BASE ((uintptr_t)guest)
+ static uint8_t *ga_ptr = arena;
+ static uint64_t gcopy_gen, seq = 1, top;
++static uint64_t m55_arena_hits, m55_arena_reused, m55_arena_copies, m55_arena_written;
++#define atomic_fetch_add_explicit(counter, size, order) (*(counter) += (size))
++static void ga_wrote(uint64_t offset, uint64_t size) {
++    if (offset > sizeof arena || size > sizeof arena - offset) abort();
++}
+ static uint64_t vk_pending_seq(void) { return seq; }
+ static uint64_t ga_ring(uint64_t n) {
+     if (top + n > sizeof arena) return ~0ull;
+--- a/tools/test_mali_transient_trim.py
++++ b/tools/test_mali_transient_trim.py
+@@ -24,7 +24,7 @@
+ typedef struct { VkBuffer buf; uint64_t off; void *ptr; } VkSpan;
+ static struct { int vma; } g_vk;
+ static uint32_t g_exec_s;
+-static uint64_t finished, stat_upload_bytes;
++static uint64_t finished, stat_upload_bytes, pending_staging_bytes;
+ static unsigned destroyed, recycled_before_destruction;
+ static uint64_t vk_completed_seq(void) { return finished; }
+ static uint64_t vk_pending_seq(void) { return finished + 1; }
+@@ -72,11 +72,11 @@
+     slots[5].size *= 2;
+     finished = 6;
+     g_exec_s = 21;
+-    mali_transient_trim = false;
++    transient_trim = false;
+     ring_retire();
+     assert(nchunks == 6 && ring_mib() == 640 && !destroyed);
+     printf("Baseline, same completed sequence and age: %llu MiB retained\n", (unsigned long long)ring_mib());
+-    mali_transient_trim = true;
++    transient_trim = true;
+     g_exec_s = 19;
+     ring_retire();
+     assert(nchunks == 6 && !destroyed);
+@@ -104,7 +104,7 @@
+     active = -1;
+     assert(vk_transient(16, 16).buf == 7);
+     active = -1;
+-    mali_transient_trim = false;
++    transient_trim = false;
+     assert(vk_transient(16, 16).buf == 6);
+     g_exec_s = 50;
+     ring_retire();
+--- a/tools/test_pipeline_cache_save.py
++++ b/tools/test_pipeline_cache_save.py
+@@ -1,9 +1,12 @@
+-"""Fault-inject the production pipeline-cache save function; compile for Android.
++"""Fault-inject the production pipeline-cache save function.
++Host: python tools/test_pipeline_cache_save.py --host <Vulkan include directory>
+ Usage: python tools/test_pipeline_cache_save.py <NDK llvm bin directory>
+ Run android/out/test_pipeline_cache_save through adb (no game files required).
+ """
+ from pathlib import Path
++import os
+ import subprocess
++import tempfile
+ import sys
+ 
+ root = Path(__file__).resolve().parents[1]
+@@ -16,15 +19,25 @@
+ #include <assert.h>
+ #include <stdbool.h>
+ #include <stdio.h>
++#include <stdatomic.h>
++#include <pthread.h>
++#include <unistd.h>
++#include <sys/stat.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include "nvn/vulkan/device_compat.h"
+ static struct { VkDevice dev; VkPipelineCache pcache; } g_vk;
+-static int queries, allocations, opens, fail_alloc, incomplete;
++static char pipeline_cache_path[128] = "cache/mocked.bin";
++static pthread_mutex_t pipeline_cache_write_lock = PTHREAD_MUTEX_INITIALIZER;
++static atomic_size_t pipeline_cache_saved;
++static void vk_require_running(void) {}
++static const char *vk_result_name(VkResult result) { (void)result; return "test result"; }
++static void vk_check_device_result(const char *op, VkResult result) { (void)op; (void)result; }
++static int queries, allocations, opens, fail_alloc, incomplete, fail_rename;
+ static size_t cache_size;
+ static void *test_malloc(size_t n) { allocations++; return fail_alloc ? NULL : malloc(n); }
+-static FILE *test_open(const char *a, const char *b) { (void)a; (void)b; opens++; return NULL; }
+-static int test_mkdir(const char *a, int b) { (void)a; (void)b; return 0; }
++static FILE *test_open(const char *a, const char *b) { opens++; return fopen(a, b); }
++static int test_rename(const char *a, const char *b) { return fail_rename ? -1 : rename(a, b); }
+ static VkResult test_get(VkDevice d, VkPipelineCache c, size_t *n, void *p) {
+     (void)d; (void)c; queries++;
+     if (!p) { *n = cache_size; return VK_SUCCESS; }
+@@ -34,12 +47,12 @@
+ #define vkGetPipelineCacheData test_get
+ #define malloc test_malloc
+ #define fopen test_open
+-#define mkdir test_mkdir
+-#define LOG(...) ((void)0)
++#define rename test_rename
++#define LOG(...) fprintf(stderr, __VA_ARGS__)
+ '''
+ suffix = r'''
+ static void reset(void) {
+-    queries = allocations = opens = fail_alloc = incomplete = 0;
++    queries = allocations = opens = fail_alloc = incomplete = fail_rename = 0;
+     cache_size = 64;
+     g_vk.pcache = (VkPipelineCache)(uintptr_t)1;
+ }
+@@ -49,10 +62,30 @@
+     reset(); cache_size = VK_BACKEND_PIPELINE_CACHE_MAX + 1; vk_pipeline_cache_save(); assert(queries == 1 && !allocations && !opens);
+     reset(); incomplete = 1; vk_pipeline_cache_save(); assert(queries == 2 && allocations == 1 && !opens);
+     reset(); vk_pipeline_cache_save(); assert(queries == 2 && allocations == 1 && opens == 1);
+-    puts("PASS: disabled cache, OOM, size limit, growing cache and valid snapshot");
++    FILE *saved = fopen(pipeline_cache_path, "rb");
++    assert(saved && !fseek(saved, 0, SEEK_END) && ftell(saved) == 64);
++    fclose(saved);
++    reset(); cache_size = 128; fail_rename = 1;
++    vk_pipeline_cache_save();
++    saved = fopen(pipeline_cache_path, "rb");
++    assert(saved && !fseek(saved, 0, SEEK_END) && ftell(saved) == 64);
++    fclose(saved);
++    remove(pipeline_cache_path);
++    puts("PASS: disabled cache, OOM, size cap, concurrent growth, valid snapshot and failed rename");
+     return 0;
+ }
+ '''
++if sys.argv[1] == "--host":
++    with tempfile.TemporaryDirectory() as directory:
++        work = Path(directory)
++        cfile = work / "test.c"
++        cfile.write_text(prefix + function + suffix)
++        binary = work / "test"
++        subprocess.run([os.environ.get("CC", "cc"), "-std=gnu11", "-pthread", "-I" + str(root / "runtime"),
++                        "-I" + sys.argv[2], str(cfile), "-o", str(binary)], check=True)
++        subprocess.run([str(binary)], cwd=work, check=True)
++    sys.exit(0)
++
+ out = root / 'android/out'
+ out.mkdir(parents=True, exist_ok=True)
+ cfile = out / 'test_pipeline_cache_save.c'
