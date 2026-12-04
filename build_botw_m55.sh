@@ -9,6 +9,7 @@ export ANDROID_NDK="$ANDROID_HOME/ndk/30.0.16248370"
 export ANDROID_NDK_LINUX="$ANDROID_NDK"
 export PATH="$ANDROID_HOME/cmake/3.30.4/bin:$PATH"
 export CMAKE_BUILD_PARALLEL_LEVEL=2
+test -s "$HOME/.botwrecompandroid/keystore.properties" || { echo "Permanent signing key required"; exit 1; }
 test -x "$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
 test ! -e "$SRC" || { echo "Use a fresh checkout (workdir already exists)"; exit 1; }
 mkdir -p "$SRC" "$DIST"
@@ -36,12 +37,12 @@ replace(base+"src/main/cpp/CMakeLists.txt",
 replace(base+"build.gradle.kts", 'applicationId = "com.botwrecomp.android"',
         'applicationId = "com.botwrecomp.android.m55.v2"')
 replace(base+"build.gradle.kts", 'versionName = "0.6.2-beta"',
-        'versionName = "0.6.2-beta-m55-v2"')
+        'versionName = "0.6.2-beta-m55-v2.1"')
 replace(base+"src/main/AndroidManifest.xml", 'android:label="BOTWRecompAndroid"',
-        'android:label="BOTWRecomp M55 V2"')
+        'android:label="BOTWRecomp M55"')
 replace(base+"src/main/res/xml/shortcuts.xml", 'android:targetPackage="com.botwrecomp.android"',
         'android:targetPackage="com.botwrecomp.android.m55.v2"', 3)
-replace(base+"build.gradle.kts", 'versionCode = 60', 'versionCode = 61')
+replace(base+"build.gradle.kts", 'versionCode = 60', 'versionCode = 62')
 # Keep the upstream 7 GiB heap guard, all GPU synchronization and byte equality checks.
 replace("runtime/nvn/vulkan/exec.c", "static uint64_t ga_load_copy(uint64_t at, uint64_t size) {\n    static struct { uint64_t at, size, off, seq, gen; bool valid; } cache[64];\n    static int reuse = -1;\n    if (reuse < 0) { const char *e = getenv(\"LARECOMP_GCOPY_REUSE\"); reuse = !e || atoi(e) != 0; }\n    uint64_t seq = vk_pending_seq();\n    unsigned slot = (unsigned)((at >> 8) ^ (size >> 8)) & 63;\n    const uint8_t *src = (const uint8_t *)(uintptr_t)(HEAP_BASE + at);\n    if (reuse && cache[slot].valid && cache[slot].seq == seq && cache[slot].gen == gcopy_gen &&\n        cache[slot].at == at && cache[slot].size == size && !memcmp(ga_ptr + cache[slot].off, src, size))\n        return cache[slot].off;\n    uint64_t off = ga_ring(size);\n    if (off == ~0ull) return off;\n    memcpy(ga_ptr + off, src, size);\n    ga_wrote(off, size);\n    cache[slot].at = at; cache[slot].size = size; cache[slot].off = off;\n    cache[slot].seq = seq; cache[slot].gen = gcopy_gen; cache[slot].valid = true;\n    return off;\n}", "// M55 V2: four-way immutable load-copy cache. All original lifetime and byte checks remain.\nenum { M55_GA_SETS = 64, M55_GA_WAYS = 4 };\ntypedef struct { uint64_t at, size, off, seq, gen; bool valid; } M55GaCopy;\nstatic M55GaCopy m55_ga_cache[M55_GA_SETS][M55_GA_WAYS];\nstatic unsigned m55_ga_next[M55_GA_SETS];\nstatic uint64_t m55_ga_hits, m55_ga_misses, m55_ga_bytes;\nstatic uint64_t ga_load_copy(uint64_t at, uint64_t size) {\n    static int reuse = -1;\n    if (reuse < 0) { const char *e = getenv(\"LARECOMP_GCOPY_REUSE\"); reuse = !e || atoi(e) != 0; }\n    uint64_t seq = vk_pending_seq(), gen = gcopy_gen;\n    uint64_t h = ((at >> 8) * 0x9E3779B97F4A7C15ull) ^ ((size >> 8) * 0xC2B2AE3D27D4EB4Full);\n    unsigned set = (unsigned)(h ^ (h >> 32)) & (M55_GA_SETS - 1);\n    const uint8_t *src = (const uint8_t *)(uintptr_t)(HEAP_BASE + at);\n    M55GaCopy *victim = NULL;\n    if (reuse) {\n        for (unsigned i = 0; i < M55_GA_WAYS; i++) {\n            M55GaCopy *c = &m55_ga_cache[set][i];\n            if (!c->valid || c->seq != seq || c->gen != gen) {\n                if (!victim) victim = c;\n                continue;\n            }\n            if (c->at != at || c->size != size) continue;\n            if (!memcmp(ga_ptr + c->off, src, size)) {\n                m55_ga_hits++;\n                m55_ga_bytes += size;\n                return c->off;\n            }\n            victim = c;\n            break;\n        }\n    }\n    uint64_t off = ga_ring(size);\n    if (off == ~0ull) return off;\n    memcpy(ga_ptr + off, src, size);\n    ga_wrote(off, size);\n    m55_ga_misses++;\n    if (reuse) {\n        if (!victim) victim = &m55_ga_cache[set][m55_ga_next[set]++ % M55_GA_WAYS];\n        *victim = (M55GaCopy){.at = at, .size = size, .off = off, .seq = seq, .gen = gen, .valid = true};\n    }\n    return off;\n}")
 replace("runtime/nvn/vulkan/exec.c", "    uint64_t len = e->hi - e->lo;\n    VkCommandBuffer barrier_cb = VK_NULL_HANDLE;", "    uint64_t len = e->hi - e->lo;\n    // M55 V2: unchanged resident range needs no per-block scan.\n    if (len >= 4096 && !memcmp(g, e->shadow, len)) return;\n    VkCommandBuffer barrier_cb = VK_NULL_HANDLE;")
@@ -76,16 +77,16 @@ for attempt in 1 2 3; do
 done
 APK=app/build/outputs/apk/release/app-release.apk
 test -s "$APK"
-cp "$APK" "$DIST/BOTWRecomp-M55-V2.apk"
+cp "$APK" "$DIST/BOTWRecomp-M55.apk"
 BT="$ANDROID_HOME/build-tools/36.0.0"
-"$BT/apksigner" verify --verbose "$DIST/BOTWRecomp-M55-V2.apk"
-"$BT/aapt" dump badging "$DIST/BOTWRecomp-M55-V2.apk" | tee "$DIST/apk-badging.txt"
-grep -F "package: name='com.botwrecomp.android.m55.v2'" "$DIST/apk-badging.txt"
-python3 - "$DIST/BOTWRecomp-M55-V2.apk" <<'PY'
+"$BT/apksigner" verify --verbose "$DIST/BOTWRecomp-M55.apk"
+"$BT/aapt" dump badging "$DIST/BOTWRecomp-M55.apk" | tee "$DIST/apk-badging.txt"
+grep -F "package: name='com.botwrecomp.android.m55.v2' versionCode='62'" "$DIST/apk-badging.txt"
+python3 - "$DIST/BOTWRecomp-M55.apk" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
     assert z.testzip() is None
     for lib in ("libmain.so", "libSDL3.so", "libshaderc_shared.so", "libzig.so", "libpymain.so", "libavcodec.so"):
         assert "lib/arm64-v8a/" + lib in z.namelist(), lib
 PY
-(cd "$DIST" && sha256sum BOTWRecomp-M55-V2.apk > SHA256SUMS)
+(cd "$DIST" && sha256sum BOTWRecomp-M55.apk > SHA256SUMS)
