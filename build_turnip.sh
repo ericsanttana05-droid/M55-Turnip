@@ -91,7 +91,7 @@ apply_unified_patches() {
 }
 
 apply_m55_gmem_tuning() {
-    log "Build 06A: profiled autotune on FD644 (0x06060201)"
+    log "Build 08: profiled autotune on FD644 (0x06060201)"
     python3 - <<'PYGMEM'
 from pathlib import Path
 p = Path("src/freedreno/vulkan/tu_autotune.cc")
@@ -103,14 +103,14 @@ old = """      else if (device->instance->drirc.perf.autotune_algo)
 new = """      else if (device->instance->drirc.perf.autotune_algo)
          algo_strv = device->instance->drirc.perf.autotune_algo;
 
-      /* M55 Build 06A: profile GMEM/SYSMEM on FD644 only. Preserve explicit
+      /* M55 Build 08: profile GMEM/SYSMEM on FD644 only. Preserve explicit
        * environment overrides and non-bandwidth application profiles.
        * Keep all existing render-mode safety checks intact.
        */
       if (!algo_str && (algo_strv.empty() || algo_strv == "bandwidth") &&
           device->physical_device->dev_id.chip_id == 0x06060201) {
          algo_strv = "profiled";
-         mesa_logi("M55 Build 06A: FD644 profiled");
+         mesa_logi("M55 Build 08: FD644 profiled");
       }
 
       if (!algo_strv.empty()) {"""
@@ -120,6 +120,49 @@ p.write_text(s.replace(old, new, 1))
 PYGMEM
     git diff --check -- src/freedreno/vulkan/tu_autotune.cc
     git diff -- src/freedreno/vulkan/tu_autotune.cc
+}
+
+apply_m55_shader_cache() {
+    log "Build 08: BOTW private persistent shader cache"
+    python3 - <<'PYCACHE'
+from pathlib import Path
+patches = [
+    ("src/util/disk_cache_os.c", [
+  [
+    "const char *\ndisk_cache_generate_cache_dir(",
+    "#if DETECT_OS_ANDROID\n/* Build 08: only the exact BOTWRecompAndroid main process, primary user,\n * and an existing writable app-owned cache directory. No environment\n * mutation, root, shared storage, or changes to Android permissions.\n */\nstatic const char *\nm55_botw_private_cache_dir(void)\n{\n   static const char package[] = \"com.botwrecomp.android\";\n   static const char path[] = \"/data/user/0/com.botwrecomp.android/cache\";\n   char process[sizeof(package)];\n   struct stat st;\n   uid_t uid = getuid();\n\n   if (uid < 10000 || uid >= 20000 || uid != geteuid())\n      return NULL;\n\n   int fd = open(\"/proc/self/cmdline\", O_RDONLY | O_CLOEXEC);\n   if (fd < 0)\n      return NULL;\n   ssize_t n = read(fd, process, sizeof(process));\n   close(fd);\n   if (n != (ssize_t)sizeof(process) ||\n       memcmp(process, package, sizeof(package)) != 0)\n      return NULL;\n\n   if (lstat(path, &st) != 0 || !S_ISDIR(st.st_mode) ||\n       st.st_uid != uid || access(path, W_OK | X_OK) != 0)\n      return NULL;\n\n   return path;\n}\n#endif\n\nconst char *\ndisk_cache_generate_cache_dir("
+  ],
+  [
+    "   if (path) {\n      path = concatenate_and_mkdir(mem_ctx, path, cache_dir_name, mkdir);",
+    "#if DETECT_OS_ANDROID\n   if (!path)\n      path = m55_botw_private_cache_dir();\n#endif\n\n   if (path) {\n      path = concatenate_and_mkdir(mem_ctx, path, cache_dir_name, mkdir);"
+  ],
+  [
+    "#if defined(SHADER_CACHE_DISABLE_BY_DEFAULT) || DETECT_OS_ANDROID\n   bool disable_by_default = true;",
+    "#if DETECT_OS_ANDROID\n   bool disable_by_default = m55_botw_private_cache_dir() == NULL;\n#elif defined(SHADER_CACHE_DISABLE_BY_DEFAULT)\n   bool disable_by_default = true;"
+  ]
+]),
+    ("src/util/disk_cache.c", [
+  [
+    "   cache->stats.enabled = debug_get_bool_option(\"MESA_SHADER_CACHE_SHOW_STATS\",\n                                                false);",
+    "   bool m55_cache = false;\n#if DETECT_OS_ANDROID\n   static const char m55_prefix[] = \"/data/user/0/com.botwrecomp.android/cache/\";\n   m55_cache = strncmp(cache->path, m55_prefix, sizeof(m55_prefix) - 1) == 0;\n#endif\n   cache->stats.enabled = debug_get_bool_option(\"MESA_SHADER_CACHE_SHOW_STATS\",\n                                                m55_cache);"
+  ],
+  [
+    "   cache->path_init_failed = false;\n\n path_fail:",
+    "   cache->path_init_failed = false;\n   if (m55_cache)\n      mesa_logi(\"M55 Build 08: BOTW persistent shader cache active\");\n\n path_fail:"
+  ]
+]),
+]
+for filename, edits in patches:
+    p = Path(filename)
+    s = p.read_text()
+    for old, new in edits:
+        if s.count(old) != 1:
+            raise SystemExit("Build 08 anchor missing or ambiguous: " + filename + ": " + old)
+        s = s.replace(old, new, 1)
+    p.write_text(s)
+PYCACHE
+    git diff --check -- src/util/disk_cache_os.c src/util/disk_cache.c
+    git diff -- src/util/disk_cache_os.c src/util/disk_cache.c
 }
 
 apply_android_ndk_fixes() {
@@ -193,6 +236,8 @@ EOF
         -Dbuildtype=release \
         -Dstrip=true \
         -Db_lto=false \
+        -Dshader-cache=enabled \
+        -Dshader-cache-max-size=256M \
         -Dc_args=-mtune=cortex-a710 \
         -Dcpp_args=-mtune=cortex-a710 \
         -Dplatforms=android \
@@ -227,10 +272,10 @@ from pathlib import Path
 commit, header_version, min_api, output = sys.argv[1:]
 meta = {
     "schemaVersion": 1,
-    "name": "M55 Turnip Build 06A Adaptive",
-    "description": f"Mesa {commit}; FD644 profiled autotune; Cortex-A710 tuning",
+    "name": "M55 Turnip Build 08 Anti-Stutter",
+    "description": f"Mesa {commit}; FD644 profiled autotune; BOTW private persistent shader cache; 256M default cache budget; Cortex-A710 tuning",
     "author": "StevenMXZ",
-    "packageVersion": "6",
+    "packageVersion": "8",
     "vendor": "Mesa",
     "driverVersion": f"Vulkan 1.4.{header_version}",
     "minApi": int(min_api),
@@ -259,6 +304,7 @@ main() {
         log "Diagnostic baseline: upstream Mesa without experimental patches"
     fi
     apply_m55_gmem_tuning
+    apply_m55_shader_cache
     apply_android_ndk_fixes
     build_android
     package_driver
