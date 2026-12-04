@@ -172,21 +172,31 @@ from pathlib import Path
 p = Path("src/freedreno/vulkan/tu_device.cc")
 s = p.read_text()
 old = """   tu_bo_suballocator_init(
-      &device->pipeline_suballoc, device, 128 * 1024,"""
+      &device->pipeline_suballoc, device, 128 * 1024,
+      static_cast<enum tu_bo_alloc_flags>(TU_BO_ALLOC_GPU_READ_ONLY |
+                                          TU_BO_ALLOC_ALLOW_DUMP |
+                                          TU_BO_ALLOC_INTERNAL_RESOURCE),
+      "pipeline_suballoc");"""
 new = """   /* M55 Build 09: pack long-lived shader and pipeline allocations in
     * moderately larger BOs on FD644/KGSL. Keep upstream allocation,
     * alignment, lifetime, refcount and synchronization semantics.
     */
-   const bool m55_pipeline_pool =
-      is_kgsl(physical_device->instance) &&
-      physical_device->dev_id.chip_id == 0x06060201;
-   const uint32_t pipeline_pool_size =
-      m55_pipeline_pool ? 512 * 1024 : 128 * 1024;
-   if (m55_pipeline_pool)
-      mesa_logi("M55 Build 09: FD644 pipeline pool 512 KiB");
+   {
+      const bool m55_pipeline_pool =
+         is_kgsl(physical_device->instance) &&
+         physical_device->dev_id.chip_id == 0x06060201;
+      const uint32_t pipeline_pool_size =
+         m55_pipeline_pool ? 512 * 1024 : 128 * 1024;
+      if (m55_pipeline_pool)
+         mesa_logi("M55 Build 09: FD644 pipeline pool 512 KiB");
 
-   tu_bo_suballocator_init(
-      &device->pipeline_suballoc, device, pipeline_pool_size,"""
+      tu_bo_suballocator_init(
+         &device->pipeline_suballoc, device, pipeline_pool_size,
+         static_cast<enum tu_bo_alloc_flags>(TU_BO_ALLOC_GPU_READ_ONLY |
+                                             TU_BO_ALLOC_ALLOW_DUMP |
+                                             TU_BO_ALLOC_INTERNAL_RESOURCE),
+         "pipeline_suballoc");
+   }"""
 if s.count(old) != 1:
     raise SystemExit("Build 09 pipeline pool anchor missing or ambiguous")
 p.write_text(s.replace(old, new, 1))
