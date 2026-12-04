@@ -24,6 +24,9 @@ jobs:
           sudo apt-get install -y ninja-build cmake pkg-config git curl unzip zip patch python3 python3-venv make gcc g++ libglib2.0-dev flex bison
       - name: Set up Android SDK command-line tools
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: 'false'
       - name: Install pinned Android SDK and NDK
         shell: bash
         run: |
