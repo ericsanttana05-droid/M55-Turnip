@@ -21,22 +21,59 @@ jobs:
           pip3 install --break-system-packages meson mako
       - name: Build driver
         run: bash build_turnip.sh
+      - name: Prepare named import-ready driver
+        id: package
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, re, shutil, zipfile
+          from pathlib import Path
+
+          work = Path("turnip_workdir")
+          lib = work / "install" / "lib"
+          files = ["libvulkan_freedreno.so", "meta.json"]
+          meta = json.loads((lib / "meta.json").read_text())
+          name = re.sub(r"[^A-Za-z0-9._-]+", "-", meta["name"]).strip("-")
+          assert name and name not in {".", ".."}
+          archive = work / "Turnip_v27.0.0-R3.zip"
+          with zipfile.ZipFile(archive) as z:
+              assert sorted(z.namelist()) == sorted(files)
+              assert z.testzip() is None
+              for filename in files:
+                  assert z.read(filename) == (lib / filename).read_bytes()
+          dist = Path("dist")
+          dist.mkdir(exist_ok=True)
+          standalone = dist / (name + ".zip")
+          shutil.copyfile(archive, standalone)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"name={name}", file=out)
+              print(f"archive={standalone}", file=out)
+          PY
       - uses: actions/upload-artifact@v4
         id: upload
         continue-on-error: true
         with:
-          name: Turnip-v27.0.0-R3
-          path: turnip_workdir/Turnip_v27.0.0-R3.zip
+          name: ${{ steps.package.outputs.name }}
+          path: |
+            turnip_workdir/install/lib/libvulkan_freedreno.so
+            turnip_workdir/install/lib/meta.json
           if-no-files-found: error
-      - name: Save ZIP in a private draft if artifact upload fails
+      - name: Driver download instructions
+        if: steps.upload.outcome == 'success'
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          printf '[Download the import-ready driver ZIP](%s)\n\nImport the downloaded ZIP directly; no extraction is needed.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save standalone ZIP in a draft if artifact upload fails
         if: steps.upload.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+          DRIVER_NAME: ${{ steps.package.outputs.name }}
         run: |
-          archive=turnip_workdir/Turnip_v27.0.0-R3.zip
-          unzip -tq "$archive"
+          unzip -tq "$ARCHIVE"
           release_url=$(gh release create "ci-turnip-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-            "$archive" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
-            --title "Turnip R3 build ${GITHUB_RUN_NUMBER}" \
-            --notes "GitHub Actions could not store the build artifact. This draft contains the ZIP from the build.")
+            "$ARCHIVE" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "$DRIVER_NAME build ${GITHUB_RUN_NUMBER}" \
+            --notes "Artifact upload failed. Import the attached driver ZIP directly.")
           printf '[Download the ZIP from the draft release](%s)\n' "$release_url" >> "$GITHUB_STEP_SUMMARY"
