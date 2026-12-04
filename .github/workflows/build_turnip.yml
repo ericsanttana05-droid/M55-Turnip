@@ -1,4 +1,4 @@
-name: Build BOTWRecomp M55 Edition V2.1
+name: Build BOTWRecomp M55 Edition V3
 
 on:
   workflow_dispatch:
@@ -65,12 +65,13 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs botw_m55_dist/BOTWRecomp-M55.apk | tee botw_m55_dist/signing-cert.txt
           keytool -exportcert -storetype PKCS12 -keystore "$keydir/m55.p12" -storepass:env M55_PASSWORD -alias m55 > "$RUNNER_TEMP/m55-cert.der"
           fingerprint="$(sha256sum "$RUNNER_TEMP/m55-cert.der" | cut -d ' ' -f1)"
+          test "$fingerprint" = "c2ecc4d14eaa95e1fac627eaed64276a3525a348d0f07ef52e36f8fe87676554" || { echo "::error::Signing certificate differs from V2.1"; exit 1; }
           grep -Fi "certificate SHA-256 digest: $fingerprint" botw_m55_dist/signing-cert.txt
           rm -f "$RUNNER_TEMP/m55-cert.der"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: BOTWRecomp-M55-V2
+          name: BOTWRecomp-M55-V3
           path: |
             botw_m55_dist/BOTWRecomp-M55.apk
             botw_m55_dist/SHA256SUMS
@@ -80,10 +81,10 @@ jobs:
       - name: Upload corresponding application source
         uses: actions/upload-artifact@v4
         with:
-          name: BOTWRecomp-M55-V2-source
+          name: BOTWRecomp-M55-V3-source
           path: |
-            botw_m55_dist/BOTWRecomp-M55-V2-source.tar.gz
-            botw_m55_dist/m55-v2.patch
+            botw_m55_dist/BOTWRecomp-M55-V3-source.tar.gz
+            botw_m55_dist/m55-v3.patch
             botw_m55_dist/submodules.txt
             botw_m55_dist/upstream-commit.txt
             build_botw_m55.sh
@@ -95,13 +96,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
-          tag="m55-app-v2.1"
-          gh release create "$tag" --target "$GITHUB_SHA" --title "BOTWRecomp M55 Edition V2.1" --notes "Permanent M55 signing key and stable application ID. Install the APK directly. Earlier debug-signed builds may require one-time migration." --latest=false \
+          tag="m55-app-v3"
+          gh release create "$tag" --target "$GITHUB_SHA" --title "BOTWRecomp M55 Edition V3" --notes "Upstream 0.6.3-beta; M55 arena and descriptor reuse, pacing diagnostics and recovery. Same application ID and signing certificate as V2.1. Install directly as an update." --latest=false \
             botw_m55_dist/BOTWRecomp-M55.apk \
             botw_m55_dist/SHA256SUMS \
             botw_m55_dist/signing-cert.txt \
-            botw_m55_dist/BOTWRecomp-M55-V2-source.tar.gz \
-            botw_m55_dist/m55-v2.patch \
+            botw_m55_dist/BOTWRecomp-M55-V3-source.tar.gz \
+            botw_m55_dist/m55-v3.patch \
             botw_m55_dist/submodules.txt \
             botw_m55_dist/upstream-commit.txt \
             build_botw_m55.sh \
