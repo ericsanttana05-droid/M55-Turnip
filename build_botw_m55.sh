@@ -46,12 +46,12 @@ replace(base+"src/main/cpp/CMakeLists.txt",
 replace(base+"build.gradle.kts", 'applicationId = "com.botwrecomp.android"',
         'applicationId = "com.botwrecomp.android.m55.v2"')
 replace(base+"build.gradle.kts", 'versionName = "0.6.3-beta"',
-        'versionName = "0.6.3-beta-m55-v5.4"')
+        'versionName = "0.6.3-beta-m55-v5.5"')
 replace(base+"src/main/AndroidManifest.xml", 'android:label="BOTWRecompAndroid"',
         'android:label="BOTWRecomp M55"')
 replace(base+"src/main/res/xml/shortcuts.xml", 'android:targetPackage="com.botwrecomp.android"',
         'android:targetPackage="com.botwrecomp.android.m55.v2"', 3)
-replace(base+"build.gradle.kts", 'versionCode = 61', 'versionCode = 69')
+replace(base+"build.gradle.kts", 'versionCode = 61', 'versionCode = 70')
 # Keep the upstream 7 GiB heap guard, all GPU synchronization and byte equality checks.
 replace("runtime/nvn/vulkan/exec.c", "static uint64_t ga_load_copy(uint64_t at, uint64_t size) {\n    static struct { uint64_t at, size, off, seq, gen; bool valid; } cache[64];\n    static int reuse = -1;\n    if (reuse < 0) { const char *e = getenv(\"LARECOMP_GCOPY_REUSE\"); reuse = !e || atoi(e) != 0; }\n    uint64_t seq = vk_pending_seq();\n    unsigned slot = (unsigned)((at >> 8) ^ (size >> 8)) & 63;\n    const uint8_t *src = (const uint8_t *)(uintptr_t)(HEAP_BASE + at);\n    if (reuse && cache[slot].valid && cache[slot].seq == seq && cache[slot].gen == gcopy_gen &&\n        cache[slot].at == at && cache[slot].size == size && !memcmp(ga_ptr + cache[slot].off, src, size))\n        return cache[slot].off;\n    uint64_t off = ga_ring(size);\n    if (off == ~0ull) return off;\n    memcpy(ga_ptr + off, src, size);\n    ga_wrote(off, size);\n    cache[slot].at = at; cache[slot].size = size; cache[slot].off = off;\n    cache[slot].seq = seq; cache[slot].gen = gcopy_gen; cache[slot].valid = true;\n    return off;\n}", "// M55 V2: four-way immutable load-copy cache. All original lifetime and byte checks remain.\nenum { M55_GA_SETS = 64, M55_GA_WAYS = 4 };\ntypedef struct { uint64_t at, size, off, seq, gen; bool valid; } M55GaCopy;\nstatic M55GaCopy m55_ga_cache[M55_GA_SETS][M55_GA_WAYS];\nstatic unsigned m55_ga_next[M55_GA_SETS];\nstatic uint64_t m55_ga_hits, m55_ga_misses, m55_ga_bytes;\nstatic uint64_t ga_load_copy(uint64_t at, uint64_t size) {\n    static int reuse = -1;\n    if (reuse < 0) { const char *e = getenv(\"LARECOMP_GCOPY_REUSE\"); reuse = !e || atoi(e) != 0; }\n    uint64_t seq = vk_pending_seq(), gen = gcopy_gen;\n    uint64_t h = ((at >> 8) * 0x9E3779B97F4A7C15ull) ^ ((size >> 8) * 0xC2B2AE3D27D4EB4Full);\n    unsigned set = (unsigned)(h ^ (h >> 32)) & (M55_GA_SETS - 1);\n    const uint8_t *src = (const uint8_t *)(uintptr_t)(HEAP_BASE + at);\n    M55GaCopy *victim = NULL;\n    if (reuse) {\n        for (unsigned i = 0; i < M55_GA_WAYS; i++) {\n            M55GaCopy *c = &m55_ga_cache[set][i];\n            if (!c->valid || c->seq != seq || c->gen != gen) {\n                if (!victim) victim = c;\n                continue;\n            }\n            if (c->at != at || c->size != size) continue;\n            if (!memcmp(ga_ptr + c->off, src, size)) {\n                m55_ga_hits++;\n                m55_ga_bytes += size;\n                return c->off;\n            }\n            victim = c;\n            break;\n        }\n    }\n    uint64_t off = ga_ring(size);\n    if (off == ~0ull) return off;\n    memcpy(ga_ptr + off, src, size);\n    ga_wrote(off, size);\n    m55_ga_misses++;\n    if (reuse) {\n        if (!victim) victim = &m55_ga_cache[set][m55_ga_next[set]++ % M55_GA_WAYS];\n        *victim = (M55GaCopy){.at = at, .size = size, .off = off, .seq = seq, .gen = gen, .valid = true};\n    }\n    return off;\n}")
 replace("runtime/nvn/vulkan/exec.c", "    uint64_t len = e->hi - e->lo;\n    VkCommandBuffer barrier_cb = VK_NULL_HANDLE;", "    uint64_t len = e->hi - e->lo;\n    // M55 V2: unchanged resident range needs no per-block scan.\n    if (len >= 4096 && !memcmp(g, e->shadow, len)) return;\n    VkCommandBuffer barrier_cb = VK_NULL_HANDLE;")
@@ -119,14 +119,42 @@ replace("runtime/nvn/vulkan/pipeline_prewarm.inc", "    if (!prewarm_workers_idl
 replace("runtime/nvn/vulkan/pipeline_prewarm.inc", "            pw_queued_boot++;\n            return;\n        }\n    }\n}\n\nstatic void prewarm_first_draw", "            pw_queued_boot++;\n            return;\n        }\n    }\n    if (M55_PW_NATIVE) pw_m55_no_match++;\n}\n\nstatic void prewarm_first_draw")
 PY
 git apply --whitespace=error "$ROOT/patches/botw-m55/v5.4-native-stability.patch"
+
+# V5.5 diagnostic A/B: change only the synchronization2 compatibility route.
+python3 - <<'PY55'
+from pathlib import Path
+p = Path("runtime/nvn/vulkan/device.c")
+s = p.read_text()
+def replace(before, after):
+    global s
+    assert s.count(before) == 1, "Unexpected V5.4 device.c anchor: " + before
+    s = s.replace(before, after)
+replace('static bool env_on(const char *name) { const char *v = getenv(name); return v && atoi(v); }',
+        '''static bool env_on(const char *name) { const char *v = getenv(name); return v && atoi(v); }
+#ifdef __ANDROID__
+static bool m55_v55_no_sync2(bool native_profile, const char *override) {
+    return override ? atoi(override) != 0 : native_profile;
+}
+#endif''')
+replace('    bool no_s2 = env_on("LARECOMP_NO_SYNC2"), no_eds = env_on("LARECOMP_NO_EDS");',
+        '''    const char *sync2_override = getenv("LARECOMP_NO_SYNC2");
+    bool no_s2 = m55_v55_no_sync2(g_vk.m55_native_profile, sync2_override);
+    bool no_eds = env_on("LARECOMP_NO_EDS");
+    if (g_vk.m55_native_profile || sync2_override)
+        LOG("[M55 V5.5] sync2 policy: %s (%s)\\n",
+            no_s2 ? "legacy barriers + vkQueueSubmit" : "sync2 if supported",
+            sync2_override ? "explicit override" : "native profile default");''')
+replace('no_s2 ? " (LARECOMP_NO_SYNC2)" : ""', 'no_s2 ? " (compatibility policy)" : ""')
+p.write_text(s)
+PY55
 git diff --check
-git diff > "$DIST/m55-v5.4.patch"
-test -s "$DIST/m55-v5.4.patch"
+git diff > "$DIST/m55-v5.5.patch"
+test -s "$DIST/m55-v5.5.patch"
 git submodule status --recursive > "$DIST/submodules.txt"
 printf '%s\n' "$UPSTREAM" > "$DIST/upstream-commit.txt"
 # Preserve upstream source and licenses, including LSFG and submodules.
 # No game assets, user data, or proprietary Lossless.dll are fetched.
-tar --exclude-vcs -czf "$DIST/BOTWRecomp-M55-V5.4-source.tar.gz" -C "$SRC" .
+tar --exclude-vcs -czf "$DIST/BOTWRecomp-M55-V5.5-source.tar.gz" -C "$SRC" .
 if "$prepare_only"; then exit 0; fi
 bash android/deps/build_deps.sh
 python3 "$ROOT/tests/test_m55_gpu_sync.py" "$SRC" "$SRC/android/deps/out/include"
@@ -155,7 +183,7 @@ cp "$APK" "$DIST/BOTWRecomp-M55.apk"
 BT="$ANDROID_HOME/build-tools/36.0.0"
 "$BT/apksigner" verify --verbose "$DIST/BOTWRecomp-M55.apk"
 "$BT/aapt" dump badging "$DIST/BOTWRecomp-M55.apk" | tee "$DIST/apk-badging.txt"
-grep -F "package: name='com.botwrecomp.android.m55.v2' versionCode='69'" "$DIST/apk-badging.txt"
+grep -F "package: name='com.botwrecomp.android.m55.v2' versionCode='70'" "$DIST/apk-badging.txt"
 python3 - "$DIST/BOTWRecomp-M55.apk" <<'PY'
 from pathlib import PurePosixPath
 import sys, zipfile

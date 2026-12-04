@@ -10,6 +10,10 @@ source = Path(sys.argv[1])
 headers = Path(sys.argv[2])
 vk_dir = source / "runtime/nvn/vulkan"
 text = (vk_dir / "exec.c").read_text()
+device_text = (vk_dir / "device.c").read_text()
+policy_signature = "static bool m55_v55_no_sync2(bool native_profile, const char *override)"
+policy_start = device_text.index(policy_signature + " {")
+policy = device_text[policy_start:device_text.index("\n}", policy_start) + 2]
 
 def function(signature):
     start = text.index(signature + " {")
@@ -22,6 +26,7 @@ prefix = r'''
 #include <setjmp.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define SEQ_FENCES 64
@@ -78,6 +83,10 @@ static _Noreturn void vk_stop_gpu(const char *op, VkResult result, uint64_t seq,
 
 main = r'''
 int main(void) {
+    assert(m55_v55_no_sync2(true, NULL));
+    assert(!m55_v55_no_sync2(false, NULL));
+    assert(!m55_v55_no_sync2(true, "0"));
+    assert(m55_v55_no_sync2(false, "1"));
     const uint32_t legacy = VK_MAKE_API_VERSION(0, 1, 1, 128);
     assert(vk_m55_native_supported(0x5143, VK_DRIVER_ID_QUALCOMM_PROPRIETARY, legacy, "Adreno (TM) 644"));
     assert(!vk_m55_native_supported(0x5143, VK_DRIVER_ID_MESA_TURNIP, legacy, "Adreno (TM) 644"));
@@ -136,7 +145,7 @@ with tempfile.TemporaryDirectory() as directory:
         "const char *vk_result_name(VkResult result)",
     ]
     c_file = build / "test.c"
-    c_file.write_text("\n".join([prefix, *(function(sig) for sig in tested), main]))
+    c_file.write_text("\n".join([prefix, policy, *(function(sig) for sig in tested), main]))
     test = build / "test"
     subprocess.run([os.environ.get("CC", "cc"), "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     "-I", str(headers), "-I", str(vk_dir), str(c_file), "-o", str(test)], check=True)
