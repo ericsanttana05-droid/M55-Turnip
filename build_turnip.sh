@@ -91,7 +91,7 @@ apply_unified_patches() {
 }
 
 apply_m55_gmem_tuning() {
-    log "Build 06A: profiled autotune on FD644 (0x06060201)"
+    log "Build 07: profiled autotune on FD644 (0x06060201)"
     python3 - <<'PYGMEM'
 from pathlib import Path
 p = Path("src/freedreno/vulkan/tu_autotune.cc")
@@ -103,14 +103,14 @@ old = """      else if (device->instance->drirc.perf.autotune_algo)
 new = """      else if (device->instance->drirc.perf.autotune_algo)
          algo_strv = device->instance->drirc.perf.autotune_algo;
 
-      /* M55 Build 06A: profile GMEM/SYSMEM on FD644 only. Preserve explicit
+      /* M55 Build 07: profile GMEM/SYSMEM on FD644 only. Preserve explicit
        * environment overrides and non-bandwidth application profiles.
        * Keep all existing render-mode safety checks intact.
        */
       if (!algo_str && (algo_strv.empty() || algo_strv == "bandwidth") &&
           device->physical_device->dev_id.chip_id == 0x06060201) {
          algo_strv = "profiled";
-         mesa_logi("M55 Build 06A: FD644 profiled");
+         mesa_logi("M55 Build 07: FD644 profiled");
       }
 
       if (!algo_strv.empty()) {"""
@@ -118,6 +118,44 @@ if s.count(old) != 1:
     raise SystemExit("M55 autotune anchor missing or ambiguous; review pinned Mesa")
 p.write_text(s.replace(old, new, 1))
 PYGMEM
+    git diff --check -- src/freedreno/vulkan/tu_autotune.cc
+    git diff -- src/freedreno/vulkan/tu_autotune.cc
+}
+
+apply_m55_sustained_tuning() {
+    log "Build 07: FD644 adaptive convergence experiment"
+    python3 - <<'PYSUSTAINED'
+from pathlib import Path
+p = Path("src/freedreno/vulkan/tu_autotune.cc")
+s = p.read_text()
+edits = [
+  [
+    "      void update(rp_history &history, bool immediate)",
+    "      void update(rp_history &history, bool immediate, bool m55_fast_convergence)"
+  ],
+  [
+    "               uint64_t avg_gmem = gmem_ema.get();\n\n               if (avg_gmem < avg_sysmem) {",
+    "               uint64_t avg_gmem = gmem_ema.get();\n\n               /* FD644: move faster towards the measured winner only\n                * when both modes have been sampled and differ by >=25%.\n                * Keep exploration bounds and upstream lock criteria.\n                */\n               const uint64_t faster = MIN2(avg_sysmem, avg_gmem);\n               const uint64_t slower = MAX2(avg_sysmem, avg_gmem);\n               const uint32_t fast_step = m55_fast_convergence && faster > 0 &&\n                  slower - faster >= faster / 4 + (faster % 4 != 0)\n                  ? 10 : FAST_STEP_DELTA;\n\n               if (avg_gmem < avg_sysmem) {"
+  ],
+  [
+    "                     sysmem_prob = MAX2(sysmem_prob - FAST_STEP_DELTA, FAST_MIN_PROBABILITY);",
+    "                     sysmem_prob = sysmem_prob - FAST_MIN_PROBABILITY <= fast_step\n                        ? FAST_MIN_PROBABILITY : sysmem_prob - fast_step;"
+  ],
+  [
+    "                     sysmem_prob = MIN2(sysmem_prob + FAST_STEP_DELTA, FAST_MAX_PROBABILITY);",
+    "                     sysmem_prob = MIN2(sysmem_prob + fast_step, FAST_MAX_PROBABILITY);"
+  ],
+  [
+    "            profiled.update(*this, at_config.is_enabled(algorithm::PROFILED_IMM));",
+    "            profiled.update(*this, at_config.is_enabled(algorithm::PROFILED_IMM),\n                            at.device->physical_device->dev_id.chip_id == 0x06060201);"
+  ]
+]
+for old, new in edits:
+    if s.count(old) != 1:
+        raise SystemExit("M55 Build 07 anchor missing or ambiguous: " + old)
+    s = s.replace(old, new, 1)
+p.write_text(s)
+PYSUSTAINED
     git diff --check -- src/freedreno/vulkan/tu_autotune.cc
     git diff -- src/freedreno/vulkan/tu_autotune.cc
 }
@@ -227,10 +265,10 @@ from pathlib import Path
 commit, header_version, min_api, output = sys.argv[1:]
 meta = {
     "schemaVersion": 1,
-    "name": "M55 Turnip Build 06A Adaptive",
-    "description": f"Mesa {commit}; FD644 profiled autotune; Cortex-A710 tuning",
+    "name": "M55 Turnip Build 07 Sustained",
+    "description": f"Mesa {commit}; FD644 profiled autotune; faster convergence for clear timing wins; Cortex-A710 tuning",
     "author": "StevenMXZ",
-    "packageVersion": "6",
+    "packageVersion": "7",
     "vendor": "Mesa",
     "driverVersion": f"Vulkan 1.4.{header_version}",
     "minApi": int(min_api),
@@ -259,6 +297,7 @@ main() {
         log "Diagnostic baseline: upstream Mesa without experimental patches"
     fi
     apply_m55_gmem_tuning
+    apply_m55_sustained_tuning
     apply_android_ndk_fixes
     build_android
     package_driver
