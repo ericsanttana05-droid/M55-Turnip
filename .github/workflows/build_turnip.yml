@@ -38,6 +38,10 @@ jobs:
           test -x "$ANDROID_HOME/cmake/3.30.4/bin/cmake"
           test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
           test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+      - name: Set up Gradle dependency cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
       - name: Compile and verify APK
         run: bash build_botw_m55.sh
       - name: Upload APK
