@@ -746,7 +746,7 @@
 -    else if (r == VK_SUCCESS) done_note(seq), cq_resolve_done(seq);  // (the game reads its timing counters after waiting)
 +    if (has_waiter) seq_check_waiter();
 +    if (r != VK_SUCCESS)
-+        vk_stop_gpu(has_waiter ? seq_driver_wait() : "vkWaitSemaphores", r, seq, elapsed);
++        vk_stop_gpu(has_waiter ? "GPU completion waiter (host wait)" : "vkWaitSemaphores", r, seq, elapsed);
 +    done_note(seq);
 +    cq_resolve_done(seq);
  #ifdef __ANDROID__

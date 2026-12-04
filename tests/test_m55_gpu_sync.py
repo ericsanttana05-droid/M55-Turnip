@@ -99,6 +99,12 @@ int main(void) {
     vk_wait_seq(8);
     assert(slot_wait == 8 && resolved == 8 && retired == 8 && timeline_calls == 2);
 
+    host_wait = VK_TIMEOUT;
+    if (!setjmp(stopped)) { vk_wait_seq(9); assert(0); }
+    assert(terminal == VK_TIMEOUT && terminal_seq == 9);
+    assert(strcmp(operation, "GPU completion waiter (host wait)") == 0 && retired == 8);
+
+
     seq_wait_error = VK_ERROR_OUT_OF_HOST_MEMORY;
     seq_wait_failed = 9;
     if (!setjmp(stopped)) { vk_wait_seq(10); assert(0); }
