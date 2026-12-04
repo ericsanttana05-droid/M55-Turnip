@@ -91,7 +91,7 @@ apply_unified_patches() {
 }
 
 apply_m55_gmem_tuning() {
-    log "Build 05: prefer GMEM on FD644 (0x06060201)"
+    log "Build 06A: profiled autotune on FD644 (0x06060201)"
     python3 - <<'PYGMEM'
 from pathlib import Path
 p = Path("src/freedreno/vulkan/tu_autotune.cc")
@@ -103,14 +103,14 @@ old = """      else if (device->instance->drirc.perf.autotune_algo)
 new = """      else if (device->instance->drirc.perf.autotune_algo)
          algo_strv = device->instance->drirc.perf.autotune_algo;
 
-      /* M55 Build 05: prefer GMEM on FD644 only. Preserve explicit
+      /* M55 Build 06A: profile GMEM/SYSMEM on FD644 only. Preserve explicit
        * environment overrides and non-bandwidth application profiles.
        * Keep all existing render-mode safety checks intact.
        */
       if (!algo_str && (algo_strv.empty() || algo_strv == "bandwidth") &&
           device->physical_device->dev_id.chip_id == 0x06060201) {
-         algo_strv = "prefer_gmem";
-         mesa_logi("M55 Build 05: FD644 prefer_gmem");
+         algo_strv = "profiled";
+         mesa_logi("M55 Build 06A: FD644 profiled");
       }
 
       if (!algo_strv.empty()) {"""
@@ -227,10 +227,10 @@ from pathlib import Path
 commit, header_version, min_api, output = sys.argv[1:]
 meta = {
     "schemaVersion": 1,
-    "name": "M55 Turnip Build 05 GMEM",
-    "description": f"Mesa {commit}; FD644 prefer_gmem experiment; Cortex-A710 tuning",
+    "name": "M55 Turnip Build 06A Adaptive",
+    "description": f"Mesa {commit}; FD644 profiled autotune; Cortex-A710 tuning",
     "author": "StevenMXZ",
-    "packageVersion": "5",
+    "packageVersion": "6",
     "vendor": "Mesa",
     "driverVersion": f"Vulkan 1.4.{header_version}",
     "minApi": int(min_api),
