@@ -1,4 +1,4 @@
-name: Build BOTWRecomp M55 Edition V4
+name: Build BOTWRecomp M55 Edition V5
 
 on:
   workflow_dispatch:
@@ -71,7 +71,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: BOTWRecomp-M55-V4
+          name: BOTWRecomp-M55-V5
           path: |
             botw_m55_dist/BOTWRecomp-M55.apk
             botw_m55_dist/SHA256SUMS
@@ -81,10 +81,10 @@ jobs:
       - name: Upload corresponding application source
         uses: actions/upload-artifact@v4
         with:
-          name: BOTWRecomp-M55-V4-source
+          name: BOTWRecomp-M55-V5-source
           path: |
-            botw_m55_dist/BOTWRecomp-M55-V4-source.tar.gz
-            botw_m55_dist/m55-v4.patch
+            botw_m55_dist/BOTWRecomp-M55-V5-source.tar.gz
+            botw_m55_dist/m55-v5.patch
             botw_m55_dist/submodules.txt
             botw_m55_dist/upstream-commit.txt
             build_botw_m55.sh
@@ -96,13 +96,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
-          tag="m55-app-v4"
-          gh release create "$tag" --target "$GITHUB_SHA" --title "BOTWRecomp M55 Edition V4" --notes "M55 V4: avoid empty vertex uploads, reduce write-back slot pressure and trace submission costs. Same application ID and signing certificate as V2.1/V3. Install directly as an update." --latest=false \
+          tag="m55-app-v5"
+          gh release create "$tag" --target "$GITHUB_SHA" --title "BOTWRecomp M55 Edition V5" --notes "M55 V5: experimental Vulkan 1.1 system-driver compatibility, optional 8-bit storage extension. Retains V4 optimizations, same application ID and signing certificate. Install directly as an update." --latest=false \
             botw_m55_dist/BOTWRecomp-M55.apk \
             botw_m55_dist/SHA256SUMS \
             botw_m55_dist/signing-cert.txt \
-            botw_m55_dist/BOTWRecomp-M55-V4-source.tar.gz \
-            botw_m55_dist/m55-v4.patch \
+            botw_m55_dist/BOTWRecomp-M55-V5-source.tar.gz \
+            botw_m55_dist/m55-v5.patch \
             botw_m55_dist/submodules.txt \
             botw_m55_dist/upstream-commit.txt \
             build_botw_m55.sh \
