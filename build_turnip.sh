@@ -91,7 +91,7 @@ apply_unified_patches() {
 }
 
 apply_m55_gmem_tuning() {
-    log "Build 10: profiled autotune on FD644 (0x06060201)"
+    log "Build 11: profiled autotune on FD644 (0x06060201)"
     python3 - <<'PYGMEM'
 from pathlib import Path
 p = Path("src/freedreno/vulkan/tu_autotune.cc")
@@ -103,14 +103,14 @@ old = """      else if (device->instance->drirc.perf.autotune_algo)
 new = """      else if (device->instance->drirc.perf.autotune_algo)
          algo_strv = device->instance->drirc.perf.autotune_algo;
 
-      /* M55 Build 10: profile GMEM/SYSMEM on FD644 only. Preserve explicit
+      /* M55 Build 11: profile GMEM/SYSMEM on FD644 only. Preserve explicit
        * environment overrides and non-bandwidth application profiles.
        * Keep all existing render-mode safety checks intact.
        */
       if (!algo_str && (algo_strv.empty() || algo_strv == "bandwidth") &&
           device->physical_device->dev_id.chip_id == 0x06060201) {
          algo_strv = "profiled";
-         mesa_logi("M55 Build 10: FD644 profiled");
+         mesa_logi("M55 Build 11: FD644 profiled");
       }
 
       if (!algo_strv.empty()) {"""
@@ -123,14 +123,14 @@ PYGMEM
 }
 
 apply_m55_shader_cache() {
-    log "Build 10: BOTW private persistent shader cache"
+    log "Build 11: BOTW private persistent shader cache"
     python3 - <<'PYCACHE'
 from pathlib import Path
 patches = [
     ("src/util/disk_cache_os.c", [
   [
     "const char *\ndisk_cache_generate_cache_dir(",
-    "#if DETECT_OS_ANDROID\n/* Build 10: only the exact BOTWRecompAndroid main process, primary user,\n * and an existing writable app-owned cache directory. No environment\n * mutation, root, shared storage, or changes to Android permissions.\n */\nstatic const char *\nm55_botw_private_cache_dir(void)\n{\n   static const char package[] = \"com.botwrecomp.android\";\n   static const char path[] = \"/data/user/0/com.botwrecomp.android/cache\";\n   char process[sizeof(package)];\n   struct stat st;\n   uid_t uid = getuid();\n\n   if (uid < 10000 || uid >= 20000 || uid != geteuid())\n      return NULL;\n\n   int fd = open(\"/proc/self/cmdline\", O_RDONLY | O_CLOEXEC);\n   if (fd < 0)\n      return NULL;\n   ssize_t n = read(fd, process, sizeof(process));\n   close(fd);\n   if (n != (ssize_t)sizeof(process) ||\n       memcmp(process, package, sizeof(package)) != 0)\n      return NULL;\n\n   if (lstat(path, &st) != 0 || !S_ISDIR(st.st_mode) ||\n       st.st_uid != uid || access(path, W_OK | X_OK) != 0)\n      return NULL;\n\n   return path;\n}\n#endif\n\nconst char *\ndisk_cache_generate_cache_dir("
+    "#if DETECT_OS_ANDROID\n/* Build 11: only the exact BOTWRecompAndroid main process, primary user,\n * and an existing writable app-owned cache directory. No environment\n * mutation, root, shared storage, or changes to Android permissions.\n */\nstatic const char *\nm55_botw_private_cache_dir(void)\n{\n   static const char package[] = \"com.botwrecomp.android\";\n   static const char path[] = \"/data/user/0/com.botwrecomp.android/cache\";\n   char process[sizeof(package)];\n   struct stat st;\n   uid_t uid = getuid();\n\n   if (uid < 10000 || uid >= 20000 || uid != geteuid())\n      return NULL;\n\n   int fd = open(\"/proc/self/cmdline\", O_RDONLY | O_CLOEXEC);\n   if (fd < 0)\n      return NULL;\n   ssize_t n = read(fd, process, sizeof(process));\n   close(fd);\n   if (n != (ssize_t)sizeof(process) ||\n       memcmp(process, package, sizeof(package)) != 0)\n      return NULL;\n\n   if (lstat(path, &st) != 0 || !S_ISDIR(st.st_mode) ||\n       st.st_uid != uid || access(path, W_OK | X_OK) != 0)\n      return NULL;\n\n   return path;\n}\n#endif\n\nconst char *\ndisk_cache_generate_cache_dir("
   ],
   [
     "   if (path) {\n      path = concatenate_and_mkdir(mem_ctx, path, cache_dir_name, mkdir);",
@@ -148,7 +148,7 @@ patches = [
   ],
   [
     "   cache->path_init_failed = false;\n\n path_fail:",
-    "   cache->path_init_failed = false;\n   if (m55_cache)\n      mesa_logi(\"M55 Build 10: BOTW persistent shader cache active\");\n\n path_fail:"
+    "   cache->path_init_failed = false;\n   if (m55_cache)\n      mesa_logi(\"M55 Build 11: BOTW persistent shader cache active\");\n\n path_fail:"
   ]
 ]),
 ]
@@ -157,7 +157,7 @@ for filename, edits in patches:
     s = p.read_text()
     for old, new in edits:
         if s.count(old) != 1:
-            raise SystemExit("Build 10 anchor missing or ambiguous: " + filename + ": " + old)
+            raise SystemExit("Build 11 anchor missing or ambiguous: " + filename + ": " + old)
         s = s.replace(old, new, 1)
     p.write_text(s)
 PYCACHE
@@ -166,7 +166,7 @@ PYCACHE
 }
 
 apply_m55_pipeline_pool() {
-    log "Build 10: FD644/KGSL pipeline and shader BO pool 512 KiB"
+    log "Build 11: FD644/KGSL pipeline and shader BO pool 512 KiB"
     python3 - <<'PYPOOL'
 from pathlib import Path
 p = Path("src/freedreno/vulkan/tu_device.cc")
@@ -177,7 +177,7 @@ old = """   tu_bo_suballocator_init(
                                           TU_BO_ALLOC_ALLOW_DUMP |
                                           TU_BO_ALLOC_INTERNAL_RESOURCE),
       "pipeline_suballoc");"""
-new = """   /* M55 Build 10: pack long-lived shader and pipeline allocations in
+new = """   /* M55 Build 11: pack long-lived shader and pipeline allocations in
     * moderately larger BOs on FD644/KGSL. Keep upstream allocation,
     * alignment, lifetime, refcount and synchronization semantics.
     */
@@ -188,7 +188,7 @@ new = """   /* M55 Build 10: pack long-lived shader and pipeline allocations in
       const uint32_t pipeline_pool_size =
          m55_pipeline_pool ? 512 * 1024 : 128 * 1024;
       if (m55_pipeline_pool)
-         mesa_logi("M55 Build 10: FD644 pipeline pool 512 KiB");
+         mesa_logi("M55 Build 11: FD644 pipeline pool 512 KiB");
 
       tu_bo_suballocator_init(
          &device->pipeline_suballoc, device, pipeline_pool_size,
@@ -198,42 +198,11 @@ new = """   /* M55 Build 10: pack long-lived shader and pipeline allocations in
          "pipeline_suballoc");
    }"""
 if s.count(old) != 1:
-    raise SystemExit("Build 10 pipeline pool anchor missing or ambiguous")
+    raise SystemExit("Build 11 pipeline pool anchor missing or ambiguous")
 p.write_text(s.replace(old, new, 1))
 PYPOOL
     git diff --check -- src/freedreno/vulkan/tu_device.cc
     git diff -- src/freedreno/vulkan/tu_device.cc
-}
-
-apply_m55_fragment_wave_tuning() {
-    log "Build 10: FD644 optional fragment wave64 preference"
-    python3 - <<'PYWAVE'
-from pathlib import Path
-p = Path("src/freedreno/ir3/ir3.c")
-s = p.read_text()
-old = """   if (ir3_shader_debug & IR3_DBG_THREAD64)
-      return false;
-
-   /* We can't support more than compiler->max_branchstack diverging threads"""
-new = """   if (ir3_shader_debug & IR3_DBG_THREAD64)
-      return false;
-
-   /* M55 Build 10: prefer single waves for optional fragment shaders.
-    * Keep mandatory subgroup sizes, compute/geometry choices and hardware
-    * limits unchanged. Smaller waves can improve latency hiding on FD644.
-    */
-   if (compiler->dev_id->chip_id == 0x06060201 &&
-       compiler->info->threadsize_base == 64 &&
-       v->type == MESA_SHADER_FRAGMENT)
-      return false;
-
-   /* We can't support more than compiler->max_branchstack diverging threads"""
-if s.count(old) != 1:
-    raise SystemExit("Build 10 IR3 anchor missing or ambiguous")
-p.write_text(s.replace(old, new, 1))
-PYWAVE
-    git diff --check -- src/freedreno/ir3/ir3.c
-    git diff -- src/freedreno/ir3/ir3.c
 }
 
 apply_android_ndk_fixes() {
@@ -343,10 +312,10 @@ from pathlib import Path
 commit, header_version, min_api, output = sys.argv[1:]
 meta = {
     "schemaVersion": 1,
-    "name": "M55 Turnip Build 10 GPU Efficiency",
-    "description": f"Mesa {commit}; FD644 profiled autotune; BOTW private persistent shader cache; 256M default cache budget; FD644/KGSL 512 KiB shader and pipeline BO pool; FD644 optional fragment wave64 preference; Cortex-A710 tuning",
+    "name": "M55 Turnip Build 11 Adaptive GPU",
+    "description": f"Mesa {commit}; FD644 profiled autotune; BOTW private persistent shader cache; 256M default cache budget; FD644/KGSL 512 KiB shader and pipeline BO pool; upstream IR3 adaptive wavesize; Cortex-A710 tuning",
     "author": "StevenMXZ",
-    "packageVersion": "10",
+    "packageVersion": "11",
     "vendor": "Mesa",
     "driverVersion": f"Vulkan 1.4.{header_version}",
     "minApi": int(min_api),
@@ -377,7 +346,7 @@ main() {
     apply_m55_gmem_tuning
     apply_m55_shader_cache
     apply_m55_pipeline_pool
-    apply_m55_fragment_wave_tuning
+    log "Build 11: upstream IR3 adaptive wavesize (wave64/wave128), no forced fragment waves"
     apply_android_ndk_fixes
     build_android
     package_driver
