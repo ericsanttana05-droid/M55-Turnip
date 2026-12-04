@@ -37,12 +37,12 @@ replace(base+"src/main/cpp/CMakeLists.txt",
 replace(base+"build.gradle.kts", 'applicationId = "com.botwrecomp.android"',
         'applicationId = "com.botwrecomp.android.m55.v2"')
 replace(base+"build.gradle.kts", 'versionName = "0.6.3-beta"',
-        'versionName = "0.6.3-beta-m55-v5.2"')
+        'versionName = "0.6.3-beta-m55-v5.3"')
 replace(base+"src/main/AndroidManifest.xml", 'android:label="BOTWRecompAndroid"',
         'android:label="BOTWRecomp M55"')
 replace(base+"src/main/res/xml/shortcuts.xml", 'android:targetPackage="com.botwrecomp.android"',
         'android:targetPackage="com.botwrecomp.android.m55.v2"', 3)
-replace(base+"build.gradle.kts", 'versionCode = 61', 'versionCode = 67')
+replace(base+"build.gradle.kts", 'versionCode = 61', 'versionCode = 68')
 # Keep the upstream 7 GiB heap guard, all GPU synchronization and byte equality checks.
 replace("runtime/nvn/vulkan/exec.c", "static uint64_t ga_load_copy(uint64_t at, uint64_t size) {\n    static struct { uint64_t at, size, off, seq, gen; bool valid; } cache[64];\n    static int reuse = -1;\n    if (reuse < 0) { const char *e = getenv(\"LARECOMP_GCOPY_REUSE\"); reuse = !e || atoi(e) != 0; }\n    uint64_t seq = vk_pending_seq();\n    unsigned slot = (unsigned)((at >> 8) ^ (size >> 8)) & 63;\n    const uint8_t *src = (const uint8_t *)(uintptr_t)(HEAP_BASE + at);\n    if (reuse && cache[slot].valid && cache[slot].seq == seq && cache[slot].gen == gcopy_gen &&\n        cache[slot].at == at && cache[slot].size == size && !memcmp(ga_ptr + cache[slot].off, src, size))\n        return cache[slot].off;\n    uint64_t off = ga_ring(size);\n    if (off == ~0ull) return off;\n    memcpy(ga_ptr + off, src, size);\n    ga_wrote(off, size);\n    cache[slot].at = at; cache[slot].size = size; cache[slot].off = off;\n    cache[slot].seq = seq; cache[slot].gen = gcopy_gen; cache[slot].valid = true;\n    return off;\n}", "// M55 V2: four-way immutable load-copy cache. All original lifetime and byte checks remain.\nenum { M55_GA_SETS = 64, M55_GA_WAYS = 4 };\ntypedef struct { uint64_t at, size, off, seq, gen; bool valid; } M55GaCopy;\nstatic M55GaCopy m55_ga_cache[M55_GA_SETS][M55_GA_WAYS];\nstatic unsigned m55_ga_next[M55_GA_SETS];\nstatic uint64_t m55_ga_hits, m55_ga_misses, m55_ga_bytes;\nstatic uint64_t ga_load_copy(uint64_t at, uint64_t size) {\n    static int reuse = -1;\n    if (reuse < 0) { const char *e = getenv(\"LARECOMP_GCOPY_REUSE\"); reuse = !e || atoi(e) != 0; }\n    uint64_t seq = vk_pending_seq(), gen = gcopy_gen;\n    uint64_t h = ((at >> 8) * 0x9E3779B97F4A7C15ull) ^ ((size >> 8) * 0xC2B2AE3D27D4EB4Full);\n    unsigned set = (unsigned)(h ^ (h >> 32)) & (M55_GA_SETS - 1);\n    const uint8_t *src = (const uint8_t *)(uintptr_t)(HEAP_BASE + at);\n    M55GaCopy *victim = NULL;\n    if (reuse) {\n        for (unsigned i = 0; i < M55_GA_WAYS; i++) {\n            M55GaCopy *c = &m55_ga_cache[set][i];\n            if (!c->valid || c->seq != seq || c->gen != gen) {\n                if (!victim) victim = c;\n                continue;\n            }\n            if (c->at != at || c->size != size) continue;\n            if (!memcmp(ga_ptr + c->off, src, size)) {\n                m55_ga_hits++;\n                m55_ga_bytes += size;\n                return c->off;\n            }\n            victim = c;\n            break;\n        }\n    }\n    uint64_t off = ga_ring(size);\n    if (off == ~0ull) return off;\n    memcpy(ga_ptr + off, src, size);\n    ga_wrote(off, size);\n    m55_ga_misses++;\n    if (reuse) {\n        if (!victim) victim = &m55_ga_cache[set][m55_ga_next[set]++ % M55_GA_WAYS];\n        *victim = (M55GaCopy){.at = at, .size = size, .off = off, .seq = seq, .gen = gen, .valid = true};\n    }\n    return off;\n}")
 replace("runtime/nvn/vulkan/exec.c", "    uint64_t len = e->hi - e->lo;\n    VkCommandBuffer barrier_cb = VK_NULL_HANDLE;", "    uint64_t len = e->hi - e->lo;\n    // M55 V2: unchanged resident range needs no per-block scan.\n    if (len >= 4096 && !memcmp(g, e->shadow, len)) return;\n    VkCommandBuffer barrier_cb = VK_NULL_HANDLE;")
@@ -91,15 +91,32 @@ replace("runtime/nvn/vulkan/exec.c", "            CsProg *sl = compute_program(s
 replace("runtime/nvn/vulkan/exec.c", "#include \"pipeline_prewarm.inc\"", "#define M55_PW_NATIVE m55_native_hybrid()\n#include \"pipeline_prewarm.inc\"\n#undef M55_PW_NATIVE")
 replace("runtime/nvn/vulkan/pipeline_prewarm.inc", "#define PW_PATH              \"cache/pipeline-prewarm.bin\"\n#define PW_TMP_PATH          \"cache/pipeline-prewarm.bin.tmp\"", "#ifndef M55_PW_NATIVE\n#define M55_PW_NATIVE false\n#endif\n#define PW_PATH              (M55_PW_NATIVE ? \"cache/pipeline-prewarm-qcom11.bin\" : \"cache/pipeline-prewarm.bin\")\n#define PW_TMP_PATH          (M55_PW_NATIVE ? \"cache/pipeline-prewarm-qcom11.bin.tmp\" : \"cache/pipeline-prewarm.bin.tmp\")")
 replace("runtime/nvn/vulkan/pipeline_prewarm.inc", "        unsigned c = PW_DEFAULT_CAP;", "        unsigned c = M55_PW_NATIVE ? PW_MAX_CAP : PW_DEFAULT_CAP;")
+replace("runtime/nvn/vulkan/exec.c", "static int dl_on = -1;\nstatic void dl_note", "static int dl_on = -1;\nstatic bool m55_legacy_qcom(void);\nstatic void dl_note")
+replace("runtime/nvn/vulkan/exec.c", "    if (dl_on < 0) dl_on = getenv(\"LARECOMP_VK_DEVLOST_TRACE\") ? atoi(getenv(\"LARECOMP_VK_DEVLOST_TRACE\")) : 0;", "    if (dl_on < 0) dl_on = getenv(\"LARECOMP_VK_DEVLOST_TRACE\") ? atoi(getenv(\"LARECOMP_VK_DEVLOST_TRACE\")) : m55_legacy_qcom();")
+replace("runtime/nvn/vulkan/exec.c", "    if (dchain_env < 0) dchain_env = !getenv(\"LARECOMP_VK_DISPATCH_CHAIN\") || atoi(getenv(\"LARECOMP_VK_DISPATCH_CHAIN\")) != 0;", "    if (dchain_env < 0) {\n        const char *e = getenv(\"LARECOMP_VK_DISPATCH_CHAIN\");\n        dchain_env = e ? atoi(e) != 0 : !m55_legacy_qcom();\n        if (m55_legacy_qcom()) LOG(\"[M55 V5.3] Qualcomm compute dispatch chaining %s (barrier diagnostic)\\n\", dchain_env ? \"on\" : \"off\");\n    }")
+replace("runtime/nvn/vulkan/exec.c", "    size_t n = 0;\n    uint32_t *spv = vk_glsl_to_spirv(cp->si->msl, STAGE_COMPUTE, \"cs\", &n);", "    size_t n = 0;\n    uint64_t m55_cs_t0 = m55_legacy_qcom() ? plat_now_ns() : 0;\n    uint32_t *spv = vk_glsl_to_spirv(cp->si->msl, STAGE_COMPUTE, \"cs\", &n);\n    uint64_t m55_cs_t1 = m55_cs_t0 ? plat_now_ns() : 0;")
+replace("runtime/nvn/vulkan/exec.c", "    VkResult r = vkCreateComputePipelines(g_vk.dev, g_vk.pcache, 1, &ci, NULL, &cp->pipe);\n    vk_mgrow_add(MG_CPIPE, mg0);", "    uint64_t m55_cs_t2 = m55_cs_t0 ? plat_now_ns() : 0;\n    VkResult r = vkCreateComputePipelines(g_vk.dev, g_vk.pcache, 1, &ci, NULL, &cp->pipe);\n    vk_mgrow_add(MG_CPIPE, mg0);\n    if (m55_cs_t0) {\n        uint64_t dt = plat_now_ns() - m55_cs_t2;\n        if (dt >= 100000000ull || m55_cs_t1 - m55_cs_t0 >= 100000000ull || r != VK_SUCCESS)\n            LOG(\"[M55 V5.3] compute %llx: SPIR-V/cache %.1f ms, driver pipeline %.1f ms, result %d\\n\", (unsigned long long)cp->code_addr, (m55_cs_t1 - m55_cs_t0) / 1e6, dt / 1e6, r);\n    }")
+replace("runtime/nvn/vulkan/exec.c", "    if (pp && pp->prewarmed && memcmp(&k, &pp->k, sizeof k) != 0 &&", "    if (pp && pp->prewarmed && m55_native_hybrid() && memcmp(&k, &pp->k, sizeof k) != 0)\n            wait_built_job(&pp->state, NULL, pp, pp->k.prog ? pp->k.prog->code[1] : 0);\n        if (pp && pp->prewarmed && memcmp(&k, &pp->k, sizeof k) != 0 &&")
+replace("runtime/nvn/vulkan/pipeline_prewarm.inc", "    if (!f) return;\n    size_t max_sz = sizeof(PwHeader)", "    if (!f) {\n        if (M55_PW_NATIVE) LOG(\"[M55 V5.3] prewarm: no saved profile available\\n\");\n        return;\n    }\n    size_t max_sz = sizeof(PwHeader)")
+replace("runtime/nvn/vulkan/pipeline_prewarm.inc", "    if (!io_err && n <= max_sz) prewarm_parse_and_validate(buf, n);\n    free(buf);", "    if (!io_err && n <= max_sz) prewarm_parse_and_validate(buf, n);\n    if (M55_PW_NATIVE) LOG(\"[M55 V5.3] prewarm: profile read %zu bytes, accepted %u records\\n\", n, pw_count);\n    free(buf);")
+replace("runtime/nvn/vulkan/pipeline_prewarm.inc", "    pw_dirty = false;\n    pw_first_dirty_ns = 0;\n    return true;\n}\n\nstatic void prewarm_record", "    pw_dirty = false;\n    pw_first_dirty_ns = 0;\n    if (M55_PW_NATIVE) LOG(\"[M55 V5.3] prewarm: saved %u records\\n\", pw_count);\n    return true;\n}\n\nstatic void prewarm_record")
+replace("runtime/nvn/vulkan/pipeline_prewarm.inc", "    if (framepace_on_title() || !scene || renderer_present_count() - scene >= 20) return;", "    if (framepace_on_title() || !scene || renderer_present_count() - scene >= (M55_PW_NATIVE ? 120u : 20u)) return;")
+replace("runtime/nvn/vulkan/pipeline_prewarm.inc", "static unsigned pw_queued_load, pw_queued_boot, pw_seen_boot, pw_ready_boot;", "static unsigned pw_queued_load, pw_queued_boot, pw_seen_boot, pw_ready_boot;\nstatic unsigned pw_m55_busy, pw_m55_no_match, pw_m55_headroom, pw_m55_pending;")
+replace("runtime/nvn/vulkan/pipeline_prewarm.inc", "        pw_queued_load = 0;\n    } else if (pw_loading", "        pw_queued_load = 0;\n        pw_m55_busy = pw_m55_no_match = pw_m55_headroom = pw_m55_pending = 0;\n    } else if (pw_loading")
+replace("runtime/nvn/vulkan/pipeline_prewarm.inc", "        pw_loading = false;\n        if ((pw_queued_load", "        pw_loading = false;\n        if (M55_PW_NATIVE) LOG(\"[M55 V5.3] prewarm loading: queued %u, records %u, busy %u, no match %u, headroom %u, pending %u\\n\", pw_queued_load, pw_count, pw_m55_busy, pw_m55_no_match, pw_m55_headroom, pw_m55_pending);\n        if ((pw_queued_load")
+replace("runtime/nvn/vulkan/pipeline_prewarm.inc", "    if (pw_pending && !pw_pending->evicted && atomic_load(&pw_pending->state) == 0) return;", "    if (pw_pending && !pw_pending->evicted && atomic_load(&pw_pending->state) == 0) { if (M55_PW_NATIVE) pw_m55_pending++; return; }")
+replace("runtime/nvn/vulkan/pipeline_prewarm.inc", "        if (live + PW_HEADROOM >= (size_t)keep || pipe_cache.count + PW_HEADROOM >= (size_t)keep) return;", "        if (live + PW_HEADROOM >= (size_t)keep || pipe_cache.count + PW_HEADROOM >= (size_t)keep) { if (M55_PW_NATIVE) pw_m55_headroom++; return; }")
+replace("runtime/nvn/vulkan/pipeline_prewarm.inc", "    if (!prewarm_workers_idle()) return;", "    if (!prewarm_workers_idle()) { if (M55_PW_NATIVE) pw_m55_busy++; return; }")
+replace("runtime/nvn/vulkan/pipeline_prewarm.inc", "            pw_queued_boot++;\n            return;\n        }\n    }\n}\n\nstatic void prewarm_first_draw", "            pw_queued_boot++;\n            return;\n        }\n    }\n    if (M55_PW_NATIVE) pw_m55_no_match++;\n}\n\nstatic void prewarm_first_draw")
 PY
 git diff --check
-git diff > "$DIST/m55-v5.2.patch"
-test -s "$DIST/m55-v5.2.patch"
+git diff > "$DIST/m55-v5.3.patch"
+test -s "$DIST/m55-v5.3.patch"
 git submodule status --recursive > "$DIST/submodules.txt"
 printf '%s\n' "$UPSTREAM" > "$DIST/upstream-commit.txt"
 # Preserve upstream source and licenses, including LSFG and submodules.
 # No game assets, user data, or proprietary Lossless.dll are fetched.
-tar --exclude-vcs -czf "$DIST/BOTWRecomp-M55-V5.2-source.tar.gz" -C "$SRC" .
+tar --exclude-vcs -czf "$DIST/BOTWRecomp-M55-V5.3-source.tar.gz" -C "$SRC" .
 bash android/deps/build_deps.sh
 bash android/deps/build_ffmpeg.sh
 bash android/deps/build_gen_deps.sh
@@ -124,7 +141,7 @@ cp "$APK" "$DIST/BOTWRecomp-M55.apk"
 BT="$ANDROID_HOME/build-tools/36.0.0"
 "$BT/apksigner" verify --verbose "$DIST/BOTWRecomp-M55.apk"
 "$BT/aapt" dump badging "$DIST/BOTWRecomp-M55.apk" | tee "$DIST/apk-badging.txt"
-grep -F "package: name='com.botwrecomp.android.m55.v2' versionCode='67'" "$DIST/apk-badging.txt"
+grep -F "package: name='com.botwrecomp.android.m55.v2' versionCode='68'" "$DIST/apk-badging.txt"
 python3 - "$DIST/BOTWRecomp-M55.apk" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
