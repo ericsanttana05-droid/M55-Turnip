@@ -91,7 +91,7 @@ apply_unified_patches() {
 }
 
 apply_m55_gmem_tuning() {
-    log "Build 05: prefer GMEM on FD644 (0x06060201)"
+    log "Build 06B: prefer GMEM plus small passes on FD644 (0x06060201)"
     python3 - <<'PYGMEM'
 from pathlib import Path
 p = Path("src/freedreno/vulkan/tu_autotune.cc")
@@ -103,20 +103,34 @@ old = """      else if (device->instance->drirc.perf.autotune_algo)
 new = """      else if (device->instance->drirc.perf.autotune_algo)
          algo_strv = device->instance->drirc.perf.autotune_algo;
 
-      /* M55 Build 05: prefer GMEM on FD644 only. Preserve explicit
+      /* M55 Build 06B: prefer GMEM on FD644 only. Preserve explicit
        * environment overrides and non-bandwidth application profiles.
        * Keep all existing render-mode safety checks intact.
        */
       if (!algo_str && (algo_strv.empty() || algo_strv == "bandwidth") &&
           device->physical_device->dev_id.chip_id == 0x06060201) {
          algo_strv = "prefer_gmem";
-         mesa_logi("M55 Build 05: FD644 prefer_gmem");
+         mesa_logi("M55 Build 06B: FD644 prefer_gmem");
       }
 
       if (!algo_strv.empty()) {"""
 if s.count(old) != 1:
     raise SystemExit("M55 autotune anchor missing or ambiguous; review pinned Mesa")
-p.write_text(s.replace(old, new, 1))
+s = s.replace(old, new, 1)
+flag_anchor = """      assert(static_cast<uint8_t>(mod_flags) == mod_flags);"""
+flag_patch = """      /* M55 06B: evaluate GMEM for small render passes too. */
+      if (!flags_env_str && !algo_str &&
+          algo == algorithm::PREFER_GMEM &&
+          device->physical_device->dev_id.chip_id == 0x06060201 &&
+          (supported_mod_flags & static_cast<uint32_t>(mod_flag::TUNE_SMALL))) {
+         mod_flags |= static_cast<uint32_t>(mod_flag::TUNE_SMALL);
+         mesa_logi("M55 Build 06B: tune_small enabled");
+      }
+
+      assert(static_cast<uint8_t>(mod_flags) == mod_flags);"""
+if s.count(flag_anchor) != 1:
+    raise SystemExit("M55 flags anchor missing or ambiguous")
+p.write_text(s.replace(flag_anchor, flag_patch, 1))
 PYGMEM
     git diff --check -- src/freedreno/vulkan/tu_autotune.cc
     git diff -- src/freedreno/vulkan/tu_autotune.cc
@@ -227,10 +241,10 @@ from pathlib import Path
 commit, header_version, min_api, output = sys.argv[1:]
 meta = {
     "schemaVersion": 1,
-    "name": "M55 Turnip Build 05 GMEM",
-    "description": f"Mesa {commit}; FD644 prefer_gmem experiment; Cortex-A710 tuning",
+    "name": "M55 Turnip Build 06B GMEM Max",
+    "description": f"Mesa {commit}; FD644 prefer_gmem plus tune_small; Cortex-A710 tuning",
     "author": "StevenMXZ",
-    "packageVersion": "5",
+    "packageVersion": "6",
     "vendor": "Mesa",
     "driverVersion": f"Vulkan 1.4.{header_version}",
     "minApi": int(min_api),
