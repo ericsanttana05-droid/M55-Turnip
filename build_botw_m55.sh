@@ -26,6 +26,9 @@ def replace(path, before, after, count=1):
     s = p.read_text()
     assert s.count(before) == count, f"Unexpected source: {path}"
     p.write_text(s.replace(before, after))
+# Use Google's documented HTTPS mirror for Maven Central in both repository scopes.
+replace("android/botwrecompandroid/settings.gradle.kts", "mavenCentral()",
+        'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }', 2)
 base = "android/botwrecompandroid/app/"
 replace(base+"src/main/cpp/CMakeLists.txt",
         "target_compile_options(main PRIVATE -O2 -g -fno-strict-aliasing",
@@ -51,7 +54,20 @@ bash android/deps/build_deps.sh
 bash android/deps/build_ffmpeg.sh
 bash android/deps/build_gen_deps.sh
 cd android/botwrecompandroid
-bash gradlew --no-daemon --max-workers=2 :app:assembleRelease
+# Retry transient repository errors only; do not hide real compiler failures.
+gradle_log="$DIST/gradle-build.log"
+for attempt in 1 2 3; do
+    echo "Gradle build attempt $attempt/3"
+    if bash gradlew --no-daemon --max-workers=2 :app:assembleRelease 2>&1 | tee "$gradle_log"; then
+        break
+    fi
+    if [ "$attempt" -eq 3 ] || ! grep -Eqi 'status code (429|502|503|504)|Too Many Requests|Read timed out|Connection reset' "$gradle_log"; then
+        exit 1
+    fi
+    delay=$((30 * attempt))
+    echo "Transient dependency/network failure; retry in ${delay}s"
+    sleep "$delay"
+done
 APK=app/build/outputs/apk/release/app-release.apk
 test -s "$APK"
 cp "$APK" "$DIST/BOTWRecomp-M55-V1.apk"
