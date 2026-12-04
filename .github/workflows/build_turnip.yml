@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: botwrecomp-m55-v5-4
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: write

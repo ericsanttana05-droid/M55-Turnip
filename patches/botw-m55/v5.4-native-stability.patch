@@ -1610,3 +1610,29 @@
  out = root / 'android/out'
  out.mkdir(parents=True, exist_ok=True)
  cfile = out / 'test_pipeline_cache_save.c'
+--- a/tools/test_rt_load_upload.c
++++ b/tools/test_rt_load_upload.c
+@@ -156,6 +156,8 @@
+ static _Atomic uint64_t s_mock_now_ns = 1000000ull, s_mock_now_step = 0;
+ uint64_t plat_now_ns(void) { return atomic_fetch_add_explicit(&s_mock_now_ns, atomic_load_explicit(&s_mock_now_step, memory_order_relaxed), memory_order_relaxed); }
+ uint64_t SDL_GetTicksNS(void) { return 0; }
++uint64_t SDL_GetTicks(void) { return SDL_GetTicksNS() / 1000000; }
++void plat_sleep_until_ns(uint64_t until) { (void)until; abort(); }  // this success-path harness must never stop the GPU
+ void SDL_DelayPrecise(uint64_t ns) { (void)ns; }
+ int SDL_GetNumLogicalCPUCores(void) { return 4; }
+ bool SDL_GetWindowSizeInPixels(SDL_Window *w, int *pw, int *ph) { (void)w; if (pw) *pw = 1280; if (ph) *ph = 720; return true; }
+--- a/tools/test_vk_pipelines.c
++++ b/tools/test_vk_pipelines.c
+@@ -16,6 +16,12 @@
+ // ---- what shaders.c needs from the rest of the runtime
+ VkG g_vk;
+ void rt_fatal_trace(void) { abort(); }
++void vk_require_running(void) {}
++void vk_stop_gpu(const char *operation, VkResult result, uint64_t seq, uint64_t elapsed_ns) {
++    (void)seq; (void)elapsed_ns;
++    fprintf(stderr, "%s failed: %d\n", operation, result);
++    abort();
++}
+ ShaderInfo *old_maxwell_translate(const uint8_t *c, size_t m, int s, const ShaderKey *k) { (void)c, (void)m, (void)s, (void)k; return NULL; }
+ void old_maxwell_free(ShaderInfo *s) { (void)s; }
+ uint64_t old_maxwell_gmem_base, old_maxwell_gmem_size;
