@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Build 16: robust exact argv[0] cache routing and opt-in bounded IR3 telemetry."""
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+for name, before, after in [["src/util/disk_cache_os.c","   const char *path = NULL;\n   if (n == (ssize_t)sizeof(m55) && memcmp(process, m55, sizeof(m55)) == 0)\n      path = \"/data/user/0/com.botwrecomp.android.m55.v2/cache\";\n   else if (n == (ssize_t)sizeof(original) && memcmp(process, original, sizeof(original)) == 0)\n      path = \"/data/user/0/com.botwrecomp.android/cache\";","   const char *path = NULL;\n   /* Android can pad argv[0] with NULs or leave other arguments after it.\n    * Require the exact, terminated first name, not an exact read length.\n    */\n   const char *end = n > 0 ? memchr(process, 0, (size_t)n) : NULL;\n   size_t name_size = end ? (size_t)(end - process) + 1 : 0;\n   if (name_size == sizeof(m55) && memcmp(process, m55, sizeof(m55)) == 0)\n      path = \"/data/user/0/com.botwrecomp.android.m55.v2/cache\";\n   else if (name_size == sizeof(original) && memcmp(process, original, sizeof(original)) == 0)\n      path = \"/data/user/0/com.botwrecomp.android/cache\";"],["src/freedreno/ir3/ir3_shader.c","#include \"util/u_atomic.h\"","#include \"util/u_atomic.h\"\n#include \"util/log.h\"\n#include \"common/freedreno_dev_info.h\"\n#include <stdlib.h>\n#include <string.h>"],["src/freedreno/ir3/ir3_shader.c","static bool\ncompile_variant(struct ir3_shader *shader, struct ir3_shader_variant *v)","/* Optional bounded diagnostics for newly compiled FD644 variants. The actual\n * compiler's register allocator, scheduler, wave selection and code are unchanged.\n */\nstatic void\nm55_ir3_report(const struct ir3_shader *shader, const struct ir3_shader_variant *v)\n{\n   if (!shader->compiler->dev_id ||\n       shader->compiler->dev_id->chip_id != 0x06060201)\n      return;\n   const char *e = getenv(\"M55_TURNIP_IR3_STATS\");\n   if (!e || strcmp(e, \"1\") != 0)\n      return;\n   static unsigned count;\n   unsigned index = p_atomic_inc_return(&count);\n   if (index > 1024)\n      return;\n   mesa_logi(\"M55 IR3 #%u stage=%u shader=%u variant=%u instr=%u full=%d half=%d waves=%u double=%u private_bytes=%u ss_stall=%u sy_stall=%u\",\n             index, (unsigned)v->type, (unsigned)v->shader_id, (unsigned)v->id,\n             (unsigned)v->info.instrs_count, (int)v->info.max_reg + 1,\n             (int)v->info.max_half_reg + 1, (unsigned)v->info.max_waves,\n             (unsigned)v->info.double_threadsize, (unsigned)v->pvtmem_size,\n             (unsigned)v->info.sstall, (unsigned)v->info.systall);\n}\n\nstatic bool\ncompile_variant(struct ir3_shader *shader, struct ir3_shader_variant *v)"],["src/freedreno/ir3/ir3_shader.c","   /* no need to keep the ir around beyond this point: */\n   ir3_destroy(v->ir);","   m55_ir3_report(shader, v);\n\n   /* no need to keep the ir around beyond this point: */\n   ir3_destroy(v->ir);"]]:
+    p = root / name
+    s = p.read_text()
+    if s.count(before) != 1:
+        raise RuntimeError("Unexpected Build 15 anchor: " + name + ": " + before)
+    p.write_text(s.replace(before, after))
+s = (root / "src/freedreno/ir3/ir3_shader.c").read_text()
+assert 'if (index > 1024)' in s
+assert 'm55_ir3_report(shader, v);' in s
+assert 'ir3_compile_shader_nir(shader->compiler, shader, v)' in s
+assert 'assemble_variant(v, shader->nir->info.internal);' in s
+print("PASS: pinned IR3 diagnostic anchors and cache argv[0] policy")
