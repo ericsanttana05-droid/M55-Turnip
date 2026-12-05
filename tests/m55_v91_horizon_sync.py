@@ -138,7 +138,7 @@ test = r"""
 int main(void) {
     assert(M55_FINE*M55_FINE_GROUP==M55_POOL_BLOCK);
     assert(M55_FINE_PAGES*M55_POOL_BLOCK==M55_POOL_SIZE);
-    assert(M55_FINE==M55_POOL_PREFIX);
+    assert((unsigned)M55_FINE==(unsigned)M55_POOL_PREFIX);
     static uint8_t src[M55_POOL_SIZE],dst[M55_POOL_SIZE];
     memset(src,7,sizeof src);
     assert(m55_fine_apply(dst,src,m55_fine_plan(dst,src,false))==M55_POOL_SIZE);
