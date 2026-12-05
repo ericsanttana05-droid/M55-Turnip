@@ -20,22 +20,23 @@ git -C "$SRC" checkout --detach FETCH_HEAD
 test "$(git -C "$SRC" rev-parse HEAD)" = "$UPSTREAM"
 git -C "$SRC" submodule update --init --recursive
 cd "$SRC"
-python3 "$ROOT/tests/m55_v81_upstream.py" "$SRC"
+python3 "$ROOT/tests/m55_v82_upstream.py" "$SRC"
 python3 "$ROOT/tests/m55_v72_transfer.py" "$SRC"
 python3 "$ROOT/tests/m55_v73_descriptor.py" "$SRC"
 python3 "$ROOT/tests/m55_v77_profile.py" "$SRC"
 python3 "$ROOT/tests/m55_v77_adpf.py" "$SRC"
 python3 "$ROOT/tests/m55_v80_vma.py" "$SRC"
 python3 "$ROOT/tests/m55_v81_guest_trace.py" "$SRC"
+python3 "$ROOT/tests/m55_v82_ubo.py" "$SRC"
 python3 "$ROOT/tests/m55_v57_remove_keepalive.py" "$SRC"
 git diff --check
-git diff > "$DIST/m55-v8.1.patch"
-test -s "$DIST/m55-v8.1.patch"
+git diff > "$DIST/m55-v8.2.patch"
+test -s "$DIST/m55-v8.2.patch"
 git submodule status --recursive > "$DIST/submodules.txt"
 printf '%s\n' "$UPSTREAM" > "$DIST/upstream-commit.txt"
 # Preserve upstream source and licenses, including LSFG and submodules.
 # No game assets, user data, or proprietary Lossless.dll are fetched.
-tar --exclude-vcs -czf "$DIST/BOTWRecomp-M55-V8.1-source.tar.gz" -C "$SRC" .
+tar --exclude-vcs -czf "$DIST/BOTWRecomp-M55-V8.2-source.tar.gz" -C "$SRC" .
 bash android/deps/build_deps.sh
 bash android/deps/build_ffmpeg.sh
 bash android/deps/build_gen_deps.sh
@@ -63,7 +64,7 @@ BT="$ANDROID_HOME/build-tools/36.0.0"
 "$BT/aapt" dump xmltree "$DIST/BOTWRecomp-M55.apk" AndroidManifest.xml > "$DIST/apk-manifest.txt"
 ! grep -Eq "GameKeepAlive|FOREGROUND_SERVICE_SPECIAL_USE" "$DIST/apk-manifest.txt"
 grep -Fq "BuildService" "$DIST/apk-manifest.txt"
-grep -F "package: name='com.botwrecomp.android.m55.v2' versionCode='90'" "$DIST/apk-badging.txt"
+grep -F "package: name='com.botwrecomp.android.m55.v2' versionCode='91'" "$DIST/apk-badging.txt"
 python3 - "$DIST/BOTWRecomp-M55.apk" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
