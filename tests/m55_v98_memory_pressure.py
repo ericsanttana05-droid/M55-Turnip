@@ -112,6 +112,7 @@ b=s.index("static bool m55_pool_matches",a)
 base=s[a:b]
 # m55_pool_matches follows cooldown helpers; omit the unused cooldown functions.
 base=base[:base.index("typedef struct { unsigned attempts, partial, remaining; }")]
+base=base.replace("static bool m55_pool_refresh;\n","")
 spill=s[s.index("enum { M55_POOL_SPILL_SCAN"):s.index("// Every skipped byte")]
 test=r"""
 #include <stdint.h>
