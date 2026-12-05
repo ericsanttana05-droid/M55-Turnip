@@ -312,10 +312,10 @@ from pathlib import Path
 commit, header_version, min_api, output = sys.argv[1:]
 meta = {
     "schemaVersion": 1,
-    "name": "M55 Turnip Build 12 GMEM Cache",
-    "description": f"Mesa {commit}; FD644 prefer_gmem (upstream safety checks); BOTW original and M55 private persistent shader cache; 256M default cache budget; FD644/KGSL 512 KiB shader and pipeline BO pool; upstream IR3 adaptive wavesize; Cortex-A710 tuning",
+    "name": "M55 Turnip Build 13 Command Stream",
+    "description": f"Mesa {commit}; FD644 prefer_gmem (upstream safety checks); BOTW original and M55 private persistent shader cache; 256M default cache budget; FD644/KGSL 512 KiB shader and pipeline BO pool; upstream IR3 adaptive wavesize; Cortex-A710 tuning; FD644/KGSL main/draw initial BO 32 KiB",
     "author": "StevenMXZ",
-    "packageVersion": "12",
+    "packageVersion": "13",
     "vendor": "Mesa",
     "driverVersion": f"Vulkan 1.4.{header_version}",
     "minApi": int(min_api),
@@ -348,8 +348,9 @@ main() {
     apply_m55_pipeline_pool
     log "Build 12: upstream IR3 adaptive wavesize (wave64/wave128), no forced fragment waves"
     apply_android_ndk_fixes
+    python3 "$REPO_ROOT/tests/m55_build13_cs.py" "$WORKDIR/mesa"
     git diff --check
-    git diff --binary > "$WORKDIR/m55-build12.patch"
+    git diff --binary > "$WORKDIR/m55-build13.patch"
     python3 "$REPO_ROOT/tests/test_build12_cache.py" "$WORKDIR/mesa"
     build_android
     package_driver
