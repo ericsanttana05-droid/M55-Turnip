@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""V8.3 optional write/overlap diagnostics; no changes to reuse or memory ordering."""
+from pathlib import Path
+import subprocess
+import tempfile
+import sys
+p = Path(sys.argv[1])/"runtime/nvn/vulkan/exec.c"
+s = p.read_text()
+for before, after in [["static _Atomic uint64_t m55_copy_flushes, m55_copy_invalidate_calls, m55_copy_invalidated_entries;\n#endif","static _Atomic uint64_t m55_copy_flushes, m55_copy_invalidate_calls, m55_copy_invalidated_entries;\n// Diagnostics only: no guest addresses retained or logged.\nstatic _Atomic uint64_t m55_update_total, m55_update_noop, m55_update_changed, m55_update_payload;\nstatic _Atomic uint64_t m55_update_small_seq, m55_sample_count, m55_sample_payload, m55_sample_changed;\nstatic _Atomic uint64_t m55_update_n[6], m55_update_bytes[6];\nstatic _Atomic uint64_t m55_overlap_n[5], m55_overlap_bytes[5];\nstatic bool m55_dynamic64[GCOPY_TAB]; // tag live cache entries, not a new cache key\nstatic unsigned m55_update_bin(uint64_t n) {\n    return n <= 16 ? 0 : n <= 64 ? 1 : n <= 256 ? 2 : n <= 1024 ? 3 : n <= 4096 ? 4 : 5;\n}\nstatic unsigned m55_overlap_bin(uint64_t end) {\n    return end <= 16 ? 0 : end <= 256 ? 1 : end <= 1024 ? 2 : end <= 4096 ? 3 : 4;\n}\nstatic void m55_update_note(const void *dst, const void *src, uint64_t n, bool changed) {\n    if (!n) return;\n    atomic_fetch_add_explicit(&m55_update_total, 1, memory_order_relaxed);\n    if (!changed) {\n        atomic_fetch_add_explicit(&m55_update_noop, 1, memory_order_relaxed);\n        return;\n    }\n    atomic_fetch_add_explicit(&m55_update_changed, 1, memory_order_relaxed);\n    atomic_fetch_add_explicit(&m55_update_payload, n, memory_order_relaxed);\n    unsigned b = m55_update_bin(n);\n    atomic_fetch_add_explicit(&m55_update_n[b], 1, memory_order_relaxed);\n    atomic_fetch_add_explicit(&m55_update_bytes[b], n, memory_order_relaxed);\n    // Sample every 64th eligible changed write; compare only the bytes the\n    // original memcmp/memcpy already accesses. No extra scan of the 64 KiB UBO.\n    if (n <= 256 && (atomic_fetch_add_explicit(&m55_update_small_seq, 1, memory_order_relaxed) & 63u) == 0) {\n        const uint8_t *a = dst, *b = src;\n        uint64_t diff = 0;\n        for (uint64_t i = 0; i < n; ++i) diff += a[i] != b[i];\n        atomic_fetch_add_explicit(&m55_sample_count, 1, memory_order_relaxed);\n        atomic_fetch_add_explicit(&m55_sample_payload, n, memory_order_relaxed);\n        atomic_fetch_add_explicit(&m55_sample_changed, diff, memory_order_relaxed);\n    }\n}\nstatic void m55_overlap_note(uint64_t base, uint64_t lo, uint64_t hi) {\n    if (base > UINT64_MAX - 65536u) return;\n    uint64_t end = base + 65536u;\n    uint64_t a = lo > base ? lo : base, b = hi < end ? hi : end;\n    if (b <= a) return;\n    unsigned bin = m55_overlap_bin(b - base);\n    atomic_fetch_add_explicit(&m55_overlap_n[bin], 1, memory_order_relaxed);\n    atomic_fetch_add_explicit(&m55_overlap_bytes[bin], b - a, memory_order_relaxed);\n}\nstatic void m55_update_report(void) {\n    uint64_t total = atomic_exchange_explicit(&m55_update_total, 0, memory_order_relaxed);\n    uint64_t noop = atomic_exchange_explicit(&m55_update_noop, 0, memory_order_relaxed);\n    uint64_t changed = atomic_exchange_explicit(&m55_update_changed, 0, memory_order_relaxed);\n    uint64_t payload = atomic_exchange_explicit(&m55_update_payload, 0, memory_order_relaxed);\n    uint64_t sn = atomic_exchange_explicit(&m55_sample_count, 0, memory_order_relaxed);\n    uint64_t sp = atomic_exchange_explicit(&m55_sample_payload, 0, memory_order_relaxed);\n    uint64_t sc = atomic_exchange_explicit(&m55_sample_changed, 0, memory_order_relaxed);\n    LOG(\"[M55 UBO WRITE] total %llu noop %llu changed %llu payload_bytes %llu sample_count %llu sample_payload %llu sample_diff_bytes %llu\\n\",\n        (unsigned long long)total, (unsigned long long)noop, (unsigned long long)changed, (unsigned long long)payload,\n        (unsigned long long)sn, (unsigned long long)sp, (unsigned long long)sc);\n    static const char *const sizes[] = {\"le16\",\"17_64\",\"65_256\",\"257_1024\",\"1025_4096\",\"gt4096\"};\n    for (unsigned i = 0; i < 6; ++i) {\n        uint64_t n = atomic_exchange_explicit(&m55_update_n[i], 0, memory_order_relaxed);\n        uint64_t b = atomic_exchange_explicit(&m55_update_bytes[i], 0, memory_order_relaxed);\n        LOG(\"[M55 UBO WRITE SIZE] %s writes %llu payload_bytes %llu\\n\", sizes[i], (unsigned long long)n, (unsigned long long)b);\n    }\n    static const char *const ends[] = {\"le16\",\"17_256\",\"257_1024\",\"1025_4096\",\"gt4096\"};\n    for (unsigned i = 0; i < 5; ++i) {\n        uint64_t n = atomic_exchange_explicit(&m55_overlap_n[i], 0, memory_order_relaxed);\n        uint64_t b = atomic_exchange_explicit(&m55_overlap_bytes[i], 0, memory_order_relaxed);\n        LOG(\"[M55 UBO64 INVALIDATE] end %s entries %llu overlap_bytes %llu\\n\", ends[i], (unsigned long long)n, (unsigned long long)b);\n    }\n}\n#endif"],["            if (trace) atomic_fetch_add_explicit(&m55_copy_invalidated_entries, 1, memory_order_relaxed);","            if (trace) {\n                atomic_fetch_add_explicit(&m55_copy_invalidated_entries, 1, memory_order_relaxed);\n                if (gcopy[s].size == 65536u && m55_dynamic64[s])\n                    m55_overlap_note(gcopy[s].addr, lo, hi);\n            }"],["    if (atomic_load_explicit(&m55_copy_trace, memory_order_relaxed))\n        m55_copy_note(kind, size, hit, gcopy[slot].seq == seq);","    if (atomic_load_explicit(&m55_copy_trace, memory_order_relaxed)) {\n        m55_copy_note(kind, size, hit, gcopy[slot].seq == seq);\n        bool dyn64 = kind == M55_COPY_UBO_DYNAMIC && size == 65536u;\n        if (!hit) m55_dynamic64[slot] = dyn64;\n        else if (dyn64) m55_dynamic64[slot] = true;\n    }"],["    m55_copy_report();\n#endif\n    int compiles","    m55_copy_report();\n    if (atomic_load_explicit(&m55_copy_trace, memory_order_relaxed)) m55_update_report();\n#endif\n    int compiles"],["            if (sz && memcmp((const void *)(uintptr_t)dst, x, sz)) {\n                memcpy((void *)(uintptr_t)dst, x, sz);","            bool changed = sz && memcmp((const void *)(uintptr_t)dst, x, sz);\n#ifdef __ANDROID__\n            if (atomic_load_explicit(&m55_copy_trace, memory_order_relaxed))\n                m55_update_note((const void *)(uintptr_t)dst, x, sz, changed);\n#endif\n            if (changed) {\n                memcpy((void *)(uintptr_t)dst, x, sz);"],["[M55 V8.2] guest copy telemetry:","[M55 V8.3] guest copy and UBO write telemetry:"]]:
+    if s.count(before) != 1:
+        raise RuntimeError("Unexpected V8.3 anchor: " + before)
+    s = s.replace(before, after)
+helper = "// Diagnostics only: no guest addresses retained or logged.\nstatic _Atomic uint64_t m55_update_total, m55_update_noop, m55_update_changed, m55_update_payload;\nstatic _Atomic uint64_t m55_update_small_seq, m55_sample_count, m55_sample_payload, m55_sample_changed;\nstatic _Atomic uint64_t m55_update_n[6], m55_update_bytes[6];\nstatic _Atomic uint64_t m55_overlap_n[5], m55_overlap_bytes[5];\nstatic bool m55_dynamic64[GCOPY_TAB]; // tag live cache entries, not a new cache key\nstatic unsigned m55_update_bin(uint64_t n) {\n    return n <= 16 ? 0 : n <= 64 ? 1 : n <= 256 ? 2 : n <= 1024 ? 3 : n <= 4096 ? 4 : 5;\n}\nstatic unsigned m55_overlap_bin(uint64_t end) {\n    return end <= 16 ? 0 : end <= 256 ? 1 : end <= 1024 ? 2 : end <= 4096 ? 3 : 4;\n}\nstatic void m55_update_note(const void *dst, const void *src, uint64_t n, bool changed) {\n    if (!n) return;\n    atomic_fetch_add_explicit(&m55_update_total, 1, memory_order_relaxed);\n    if (!changed) {\n        atomic_fetch_add_explicit(&m55_update_noop, 1, memory_order_relaxed);\n        return;\n    }\n    atomic_fetch_add_explicit(&m55_update_changed, 1, memory_order_relaxed);\n    atomic_fetch_add_explicit(&m55_update_payload, n, memory_order_relaxed);\n    unsigned b = m55_update_bin(n);\n    atomic_fetch_add_explicit(&m55_update_n[b], 1, memory_order_relaxed);\n    atomic_fetch_add_explicit(&m55_update_bytes[b], n, memory_order_relaxed);\n    // Sample every 64th eligible changed write; compare only the bytes the\n    // original memcmp/memcpy already accesses. No extra scan of the 64 KiB UBO.\n    if (n <= 256 && (atomic_fetch_add_explicit(&m55_update_small_seq, 1, memory_order_relaxed) & 63u) == 0) {\n        const uint8_t *a = dst, *b = src;\n        uint64_t diff = 0;\n        for (uint64_t i = 0; i < n; ++i) diff += a[i] != b[i];\n        atomic_fetch_add_explicit(&m55_sample_count, 1, memory_order_relaxed);\n        atomic_fetch_add_explicit(&m55_sample_payload, n, memory_order_relaxed);\n        atomic_fetch_add_explicit(&m55_sample_changed, diff, memory_order_relaxed);\n    }\n}\nstatic void m55_overlap_note(uint64_t base, uint64_t lo, uint64_t hi) {\n    if (base > UINT64_MAX - 65536u) return;\n    uint64_t end = base + 65536u;\n    uint64_t a = lo > base ? lo : base, b = hi < end ? hi : end;\n    if (b <= a) return;\n    unsigned bin = m55_overlap_bin(b - base);\n    atomic_fetch_add_explicit(&m55_overlap_n[bin], 1, memory_order_relaxed);\n    atomic_fetch_add_explicit(&m55_overlap_bytes[bin], b - a, memory_order_relaxed);\n}\nstatic void m55_update_report(void) {\n    uint64_t total = atomic_exchange_explicit(&m55_update_total, 0, memory_order_relaxed);\n    uint64_t noop = atomic_exchange_explicit(&m55_update_noop, 0, memory_order_relaxed);\n    uint64_t changed = atomic_exchange_explicit(&m55_update_changed, 0, memory_order_relaxed);\n    uint64_t payload = atomic_exchange_explicit(&m55_update_payload, 0, memory_order_relaxed);\n    uint64_t sn = atomic_exchange_explicit(&m55_sample_count, 0, memory_order_relaxed);\n    uint64_t sp = atomic_exchange_explicit(&m55_sample_payload, 0, memory_order_relaxed);\n    uint64_t sc = atomic_exchange_explicit(&m55_sample_changed, 0, memory_order_relaxed);\n    LOG(\"[M55 UBO WRITE] total %llu noop %llu changed %llu payload_bytes %llu sample_count %llu sample_payload %llu sample_diff_bytes %llu\\n\",\n        (unsigned long long)total, (unsigned long long)noop, (unsigned long long)changed, (unsigned long long)payload,\n        (unsigned long long)sn, (unsigned long long)sp, (unsigned long long)sc);\n    static const char *const sizes[] = {\"le16\",\"17_64\",\"65_256\",\"257_1024\",\"1025_4096\",\"gt4096\"};\n    for (unsigned i = 0; i < 6; ++i) {\n        uint64_t n = atomic_exchange_explicit(&m55_update_n[i], 0, memory_order_relaxed);\n        uint64_t b = atomic_exchange_explicit(&m55_update_bytes[i], 0, memory_order_relaxed);\n        LOG(\"[M55 UBO WRITE SIZE] %s writes %llu payload_bytes %llu\\n\", sizes[i], (unsigned long long)n, (unsigned long long)b);\n    }\n    static const char *const ends[] = {\"le16\",\"17_256\",\"257_1024\",\"1025_4096\",\"gt4096\"};\n    for (unsigned i = 0; i < 5; ++i) {\n        uint64_t n = atomic_exchange_explicit(&m55_overlap_n[i], 0, memory_order_relaxed);\n        uint64_t b = atomic_exchange_explicit(&m55_overlap_bytes[i], 0, memory_order_relaxed);\n        LOG(\"[M55 UBO64 INVALIDATE] end %s entries %llu overlap_bytes %llu\\n\", ends[i], (unsigned long long)n, (unsigned long long)b);\n    }\n}\n"
+assert helper in s
+test = r"""
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <assert.h>
+#define GCOPY_TAB 4096
+#define LOG(...) do { if (0) printf(__VA_ARGS__); } while (0)
+""" + helper + r"""
+int main(void) {
+    uint8_t a[256] = {0}, b[256] = {0};
+    b[0]=1; b[15]=2;
+    assert(m55_update_bin(16)==0 && m55_update_bin(17)==1);
+    assert(m55_update_bin(64)==1 && m55_update_bin(65)==2);
+    assert(m55_update_bin(256)==2 && m55_update_bin(257)==3);
+    assert(m55_update_bin(1024)==3 && m55_update_bin(1025)==4);
+    assert(m55_update_bin(4096)==4 && m55_update_bin(4097)==5);
+    m55_update_note(a,b,0,false);
+    m55_update_note(a,a,16,false);
+    for(unsigned i=0;i<65;i++) m55_update_note(a,b,16,true);
+    assert(atomic_load(&m55_update_total)==66);
+    assert(atomic_load(&m55_update_noop)==1);
+    assert(atomic_load(&m55_update_changed)==65);
+    assert(atomic_load(&m55_update_payload)==1040);
+    assert(atomic_load(&m55_sample_count)==2);
+    assert(atomic_load(&m55_sample_payload)==32);
+    assert(atomic_load(&m55_sample_changed)==4);
+    m55_dynamic64[0]=true; assert(m55_dynamic64[0]);
+    m55_overlap_note(100,90,116);
+    m55_overlap_note(100,115,357);
+    m55_overlap_note(100,99,100);
+    m55_overlap_note(100,65630,66000);
+    m55_overlap_note(UINT64_MAX-1,0,UINT64_MAX);
+    assert(atomic_load(&m55_overlap_n[0])==1);
+    assert(atomic_load(&m55_overlap_bytes[0])==16);
+    assert(atomic_load(&m55_overlap_n[2])==1);
+    assert(atomic_load(&m55_overlap_bytes[2])==242);
+    assert(atomic_load(&m55_overlap_n[4])==1);
+    assert(atomic_load(&m55_overlap_bytes[4])==6);
+    m55_update_report();
+    assert(!atomic_load(&m55_update_total) && !atomic_load(&m55_sample_changed));
+    for(unsigned i=0;i<6;i++) assert(!atomic_load(&m55_update_n[i]) && !atomic_load(&m55_update_bytes[i]));
+    for(unsigned i=0;i<5;i++) assert(!atomic_load(&m55_overlap_n[i]) && !atomic_load(&m55_overlap_bytes[i]));
+    return 0;
+}
+"""
+with tempfile.TemporaryDirectory() as td:
+    c = Path(td)/"write.c"
+    exe = Path(td)/"write"
+    c.write_text(test)
+    subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",str(c),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)
+p.write_text(s)
+print("PASS: update sizes, bounded sampling, overlap clipping and interval reset")
