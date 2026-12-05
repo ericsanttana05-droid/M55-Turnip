@@ -1,12 +1,12 @@
-name: M55 Turnip Build 14 Hybrid GMEM
+name: M55 Turnip Build 15 Memory Efficiency
 
 on:
   push:
-    branches: [m55-performance-build14]
+    branches: [m55-performance-build15]
   workflow_dispatch:
 
 concurrency:
-  group: m55-turnip-build14
+  group: m55-turnip-build15
   cancel-in-progress: false
 
 permissions:
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/m55-performance-build14'
+    if: github.ref == 'refs/heads/m55-performance-build15'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -78,5 +78,5 @@ jobs:
         run: |
           unzip -tq "$ARCHIVE"
           sha256sum "$ARCHIVE" > dist/SHA256SUMS
-          gh release create "m55-turnip-build14" "$ARCHIVE" dist/SHA256SUMS turnip_workdir/m55-build14.patch build_turnip.sh tests/test_build12_cache.py tests/m55_build13_cs.py tests/m55_build14_gmem.py --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip Build 14 Hybrid GMEM" --notes-file docs/m55-turnip-build14.md
-          printf '[Direct driver ZIP](https://github.com/%s/releases/tag/m55-turnip-build14)\n' "$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"
+          gh release create "m55-turnip-build15" "$ARCHIVE" dist/SHA256SUMS turnip_workdir/m55-build15.patch build_turnip.sh tests/test_build12_cache.py tests/m55_build13_cs.py tests/m55_build14_gmem.py tests/m55_build15_memory.py --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip Build 15 Memory Efficiency" --notes-file docs/m55-turnip-build15.md
+          printf '[Direct driver ZIP](https://github.com/%s/releases/tag/m55-turnip-build15)\n' "$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"
