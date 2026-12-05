@@ -1,13 +1,20 @@
-name: Build Turnip Unified Android
+name: M55 Turnip Build 12 GMEM Cache
 
 on:
+  push:
+    branches: [m55-performance-build12]
   workflow_dispatch:
+
+concurrency:
+  group: m55-turnip-build12
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/m55-performance-build12'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -64,16 +71,12 @@ jobs:
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
         run: |
           printf '[Download the import-ready driver ZIP](%s)\n\nImport the downloaded ZIP directly; no extraction is needed.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
-      - name: Save standalone ZIP in a draft if artifact upload fails
-        if: steps.upload.outcome == 'failure'
+      - name: Publish standalone import-ready driver and patch
         env:
           GH_TOKEN: ${{ github.token }}
           ARCHIVE: ${{ steps.package.outputs.archive }}
-          DRIVER_NAME: ${{ steps.package.outputs.name }}
         run: |
           unzip -tq "$ARCHIVE"
-          release_url=$(gh release create "ci-turnip-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-            "$ARCHIVE" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
-            --title "$DRIVER_NAME build ${GITHUB_RUN_NUMBER}" \
-            --notes "Artifact upload failed. Import the attached driver ZIP directly.")
-          printf '[Download the ZIP from the draft release](%s)\n' "$release_url" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum "$ARCHIVE" > dist/SHA256SUMS
+          gh release create "m55-turnip-build12" "$ARCHIVE" dist/SHA256SUMS turnip_workdir/m55-build12.patch build_turnip.sh tests/test_build12_cache.py --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip Build 12 GMEM Cache" --notes-file docs/m55-turnip-build12.md
+          printf '[Direct driver ZIP](https://github.com/%s/releases/tag/m55-turnip-build12)\n' "$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"
