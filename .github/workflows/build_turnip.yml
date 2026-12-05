@@ -118,27 +118,41 @@ jobs:
         shell: bash
         run: |
           tag="m55-app-v9.0"
-          gh release create "$tag" --target "$GITHUB_SHA" --title "BOTWRecomp M55 Edition V9.0" --notes-file docs/m55-v9.0.md --prerelease --latest=false \
-            botw_m55_dist/BOTWRecomp-M55.apk \
-            botw_m55_dist/SHA256SUMS \
-            botw_m55_dist/signing-cert.txt \
-            botw_m55_dist/BOTWRecomp-M55-V9.0-source.tar.gz \
-            botw_m55_dist/m55-v9.0.patch \
-            botw_m55_dist/submodules.txt \
-            botw_m55_dist/upstream-commit.txt \
-            build_botw_m55.sh \
-            .github/workflows/build_turnip.yml \
-            tests/m55_v83_upstream.py \
-            tests/m55_v72_transfer.py \
-            tests/m55_v73_descriptor.py \
-            tests/m55_v77_profile.py \
-            tests/m55_v77_adpf.py \
-            tests/m55_v80_vma.py \
-            tests/m55_v81_guest_trace.py \
-            tests/m55_v82_ubo.py \
-            tests/m55_v83_write_trace.py \
-            tests/m55_v84_ubo_pool.py \
-            tests/m55_v85_address_cache.py
-            tests/m55_v90_horizon_memory.py \
-            tests/m55_v57_remove_keepalive.py
+          assets=(
+            "botw_m55_dist/BOTWRecomp-M55.apk"
+            "botw_m55_dist/SHA256SUMS"
+            "botw_m55_dist/signing-cert.txt"
+            "botw_m55_dist/BOTWRecomp-M55-V9.0-source.tar.gz"
+            "botw_m55_dist/m55-v9.0.patch"
+            "botw_m55_dist/submodules.txt"
+            "botw_m55_dist/upstream-commit.txt"
+            "build_botw_m55.sh"
+            ".github/workflows/build_turnip.yml"
+            "tests/m55_v83_upstream.py"
+            "tests/m55_v72_transfer.py"
+            "tests/m55_v73_descriptor.py"
+            "tests/m55_v77_profile.py"
+            "tests/m55_v77_adpf.py"
+            "tests/m55_v80_vma.py"
+            "tests/m55_v81_guest_trace.py"
+            "tests/m55_v82_ubo.py"
+            "tests/m55_v83_write_trace.py"
+            "tests/m55_v84_ubo_pool.py"
+            "tests/m55_v85_address_cache.py"
+            "tests/m55_v90_horizon_memory.py"
+            "tests/m55_v57_remove_keepalive.py"
+          )
+          for asset in "${assets[@]}"; do test -s "$asset"; done
+          if gh release view "$tag" >/dev/null 2>&1; then
+            # A prior run may already have published the signed APK.
+            # Preserve existing assets; upload only missing files.
+            existing="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+            for asset in "${assets[@]}"; do
+              if ! grep -Fxq "$(basename "$asset")" <<< "$existing"; then
+                gh release upload "$tag" "$asset"
+              fi
+            done
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "BOTWRecomp M55 Edition V9.0" --notes-file docs/m55-v9.0.md --prerelease --latest=false "${assets[@]}"
+          fi
           printf '[Download APK directly](https://github.com/%s/releases/download/%s/BOTWRecomp-M55.apk)\n' "$GH_REPO" "$tag" >> "$GITHUB_STEP_SUMMARY"
