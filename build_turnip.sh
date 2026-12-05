@@ -312,10 +312,10 @@ from pathlib import Path
 commit, header_version, min_api, output = sys.argv[1:]
 meta = {
     "schemaVersion": 1,
-    "name": "M55 Turnip Build 17 Uniform Efficiency",
-    "description": f"Mesa {commit}; FD644 hybrid bandwidth + big_gmem (upstream safety checks); BOTW original and M55 private persistent shader cache; 256M default cache budget; FD644/KGSL 512 KiB shader and pipeline BO pool; upstream IR3 adaptive wavesize; Cortex-A710 tuning; FD644/KGSL main/draw initial BO 32 KiB; oversized idle suballoc BO recycling limit 4x default; wide KGSL mmap offset; robust private-cache argv0 routing; optional bounded FD644 IR3 statistics; FD644/KGSL direct single UBO descriptor update",
+    "name": "M55 Turnip Build 18 Submit Efficiency",
+    "description": f"Mesa {commit}; FD644 hybrid bandwidth + big_gmem (upstream safety checks); BOTW original and M55 private persistent shader cache; 256M default cache budget; FD644/KGSL 512 KiB shader and pipeline BO pool; upstream IR3 adaptive wavesize; Cortex-A710 tuning; FD644/KGSL main/draw initial BO 32 KiB; oversized idle suballoc BO recycling limit 4x default; wide KGSL mmap offset; robust private-cache argv0 routing; optional bounded FD644 IR3 statistics; FD644/KGSL direct single UBO descriptor update; eight inline KGSL command objects per FD644 submit",
     "author": "StevenMXZ",
-    "packageVersion": "17",
+    "packageVersion": "18",
     "vendor": "Mesa",
     "driverVersion": f"Vulkan 1.4.{header_version}",
     "minApi": int(min_api),
@@ -353,8 +353,9 @@ main() {
     python3 "$REPO_ROOT/tests/m55_build15_memory.py" "$WORKDIR/mesa"
     python3 "$REPO_ROOT/tests/m55_build16_ir3.py" "$WORKDIR/mesa"
     python3 "$REPO_ROOT/tests/m55_build17_ubo.py" "$WORKDIR/mesa"
+    python3 "$REPO_ROOT/tests/m55_build18_submit.py" "$WORKDIR/mesa"
     git diff --check
-    git diff --binary > "$WORKDIR/m55-build17.patch"
+    git diff --binary > "$WORKDIR/m55-build18.patch"
     python3 "$REPO_ROOT/tests/test_build16_cache.py" "$WORKDIR/mesa"
     build_android
     package_driver
