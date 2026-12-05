@@ -1,8 +1,8 @@
-name: Build BOTWRecomp M55 Edition V8.0
+name: Build BOTWRecomp M55 Edition V8.1
 
 on:
   push:
-    branches: [m55-botwrecomp-v8-0]
+    branches: [m55-botwrecomp-v8-1]
   workflow_dispatch:
 
 concurrency:
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/m55-botwrecomp-v8-0'
+    if: github.ref == 'refs/heads/m55-botwrecomp-v8-1'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -78,7 +78,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: BOTWRecomp-M55-V8.0
+          name: BOTWRecomp-M55-V8.1
           path: |
             botw_m55_dist/BOTWRecomp-M55.apk
             botw_m55_dist/SHA256SUMS
@@ -88,22 +88,23 @@ jobs:
       - name: Upload corresponding application source
         uses: actions/upload-artifact@v4
         with:
-          name: BOTWRecomp-M55-V8.0-source
+          name: BOTWRecomp-M55-V8.1-source
           path: |
-            botw_m55_dist/BOTWRecomp-M55-V8.0-source.tar.gz
-            botw_m55_dist/m55-v8.0.patch
+            botw_m55_dist/BOTWRecomp-M55-V8.1-source.tar.gz
+            botw_m55_dist/m55-v8.1.patch
             botw_m55_dist/submodules.txt
             botw_m55_dist/upstream-commit.txt
             build_botw_m55.sh
             .github/workflows/build_turnip.yml
-            tests/m55_v80_upstream.py
+            tests/m55_v81_upstream.py
             tests/m55_v72_transfer.py
             tests/m55_v73_descriptor.py
             tests/m55_v77_profile.py
             tests/m55_v77_adpf.py
             tests/m55_v80_vma.py
+            tests/m55_v81_guest_trace.py
             tests/m55_v57_remove_keepalive.py
-            docs/m55-v8.0.md
+            docs/m55-v8.1.md
           if-no-files-found: error
       - name: Publish direct APK and corresponding source
         env:
@@ -111,22 +112,23 @@ jobs:
           GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
-          tag="m55-app-v8.0"
-          gh release create "$tag" --target "$GITHUB_SHA" --title "BOTWRecomp M55 Edition V8.0" --notes-file docs/m55-v8.0.md --prerelease --latest=false \
+          tag="m55-app-v8.1"
+          gh release create "$tag" --target "$GITHUB_SHA" --title "BOTWRecomp M55 Edition V8.1" --notes-file docs/m55-v8.1.md --prerelease --latest=false \
             botw_m55_dist/BOTWRecomp-M55.apk \
             botw_m55_dist/SHA256SUMS \
             botw_m55_dist/signing-cert.txt \
-            botw_m55_dist/BOTWRecomp-M55-V8.0-source.tar.gz \
-            botw_m55_dist/m55-v8.0.patch \
+            botw_m55_dist/BOTWRecomp-M55-V8.1-source.tar.gz \
+            botw_m55_dist/m55-v8.1.patch \
             botw_m55_dist/submodules.txt \
             botw_m55_dist/upstream-commit.txt \
             build_botw_m55.sh \
             .github/workflows/build_turnip.yml \
-            tests/m55_v80_upstream.py \
+            tests/m55_v81_upstream.py \
             tests/m55_v72_transfer.py \
             tests/m55_v73_descriptor.py \
             tests/m55_v77_profile.py \
             tests/m55_v77_adpf.py \
             tests/m55_v80_vma.py \
+            tests/m55_v81_guest_trace.py \
             tests/m55_v57_remove_keepalive.py
           printf '[Download APK directly](https://github.com/%s/releases/download/%s/BOTWRecomp-M55.apk)\n' "$GH_REPO" "$tag" >> "$GITHUB_STEP_SUMMARY"
