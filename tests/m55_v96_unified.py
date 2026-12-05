@@ -204,4 +204,25 @@ s=p.read_text()
 replace('versionName = "0.6.4-beta-m55-v9.5"','versionName = "0.6.4-beta-m55-v9.6"')
 replace("versionCode = 100","versionCode = 101")
 p.write_text(s)
+
+# Match the launcher help with the new export format. Keep other language
+# dictionaries intact; they fall back to this English key.
+p=root/"runtime/ui/launcher.mm"
+s=p.read_text()
+replace("""                       "Writes what the app reports (GPU, driver, errors) to botwrecomp-log.txt in a folder you "
+                       "choose (create one, e.g. Download/BOTWRecomp), to open on the phone and send with a "
+                       "bug report. Turn it on and play until the problem shows; after a crash, the run "
+                       "before is kept as botwrecomp-log-previous.txt.")) {""",
+"""                       "Saves a separate diagnostic log for each app session in the folder you choose. "
+                       "The name includes the version, UTC date and time, and diagnostic mode when available. "
+                       "Previous exported logs are kept; delete old files manually when no longer needed.")) {""")
+p.write_text(s)
+p=root/"runtime/ui/i18n_pt.inc"
+s=p.read_text()
+replace('{"Writes what the app reports (GPU, driver, errors) to botwrecomp-log.txt in a folder you choose (create one, e.g. Download/BOTWRecomp), to open on the phone and send with a bug report. Turn it on and play until the problem shows; after a crash, the run before is kept as botwrecomp-log-previous.txt.",',
+        '{"Saves a separate diagnostic log for each app session in the folder you choose. The name includes the version, UTC date and time, and diagnostic mode when available. Previous exported logs are kept; delete old files manually when no longer needed.",')
+replace('"Grava o que o app informa (GPU, driver, erros) no botwrecomp-log.txt, numa pasta que você escolhe (crie uma, por exemplo Download/BOTWRecomp), para abrir no celular e enviar com um relato de bug. Ligue e jogue até o problema aparecer; depois de um travamento, a execução anterior fica no botwrecomp-log-previous.txt."',
+        '"Salva um log separado para cada sessão do aplicativo na pasta escolhida. O nome inclui versão, data e hora UTC e o modo de diagnóstico quando disponível. Os logs exportados anteriores são preservados; apague os arquivos antigos manualmente quando não precisar mais deles."')
+p.write_text(s)
+
 print("PASS: V9.6 middle ring, bounded scheduling, lifetime classes, unique SAF exports")
