@@ -100,6 +100,14 @@ replace("    unsigned n = m55_pool_write(dst, (const uint8_t *)(uintptr_t)addr, 
         atomic_fetch_add_explicit(&m55_fine_copy_ns, SDL_GetTicksNS()-t1, memory_order_relaxed);
         atomic_fetch_add_explicit(&m55_fine_samples, 1, memory_order_relaxed);
     }""")
+replace("    if (initialized)\n        atomic_fetch_add_explicit(&m55_pool_compared, M55_POOL_SIZE - M55_POOL_PREFIX, memory_order_relaxed);",
+        """    if (initialized) {
+        uint64_t compare_budget = M55_POOL_SIZE - M55_POOL_PREFIX;
+        for (unsigned page=0;page<M55_FINE_PAGES;page++)
+            if (plan.mask[page] & (page==0 ? 0xfffeu : 0xffffu))
+                compare_budget += M55_POOL_BLOCK - (page==0 ? M55_POOL_PREFIX : 0u);
+        atomic_fetch_add_explicit(&m55_pool_compared, compare_budget, memory_order_relaxed);
+    }""")
 replace("    m55_pool_spill_cursor = 0;",
         "    m55_pool_spill_cursor = 0;\n    m55_fine_sample_seq = 0;")
 replace('    LOG("[M55 HORIZON MEMORY] spill_hits',
