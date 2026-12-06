@@ -51,7 +51,7 @@ replace("       H_DI_CALL8,H_DI_CALL9,H_DI_CALL10,H_DI_CALL11,H_DI_CALL12,H_DI_C
        H_RI_NS0,H_RI_NS_END=H_RI_NS0+18,H_RI_CALL0,H_RI_CALL_END=H_RI_CALL0+18,
        H_RI_BYTE0,H_RI_BYTE_END=H_RI_BYTE0+18,H_RI_FB_TEX,H_RI_FB_COPY,H_RI_FB_INPLACE,H_COUNT };""")
 replace("#undef H\n}",
-r"""    if(H(H_RI_CALL0) || H(H_RI_CALL0+7) || H(H_RI_CALL0+12)) {
+r"""    if(H(H_RI_CALL0) || H(H_RI_CALL0+1) || H(H_RI_CALL0+2) || H(H_RI_CALL0+3) || H(H_RI_CALL0+4) || H(H_RI_CALL0+5) || H(H_RI_CALL0+6) || H(H_RI_CALL0+7) || H(H_RI_CALL0+12)) {
         static const char *const names[19]={"driver","shader_const","zero","upsample_patch","direct","ui_patch","window","guest",
             "guest_hit","guest_miss","pool_compare","pool_copy","alias","feedback","snapshot","pass_reuse","pass_open","pass_reopen","pass_failed"};
         for(unsigned i=0;i<19;i++) {
@@ -108,19 +108,20 @@ s=s[:a]+part+s[b:]
 # Time the actual comparison plan and copy application, without changing
 # the adaptive profiler's clock boundaries or selection.
 replace("    M55FinePlan plan = m55_fine_plan(dst, src, initialized, mode);",
-        """    uint64_t m55_cmp_t=m55_resource_cbuf ? SDL_GetTicksNS() : 0;
+        """    bool m55_ri_pool=m55_resource_cbuf && !sample;
+    uint64_t m55_cmp_t=m55_ri_pool ? SDL_GetTicksNS() : 0;
     M55FinePlan plan = m55_fine_plan(dst, src, initialized, mode);
-    uint64_t m55_cmp_end=m55_resource_cbuf ? SDL_GetTicksNS() : 0;""")
+    uint64_t m55_cmp_end=m55_ri_pool ? SDL_GetTicksNS() : 0;""")
 # Fine apply is used by the runtime once; keep the original assignment.
 pattern=r'    unsigned n = m55_fine_apply\(dst, src, plan\);'
 m=list(re.finditer(pattern,s))
 if len(m)!=1: raise RuntimeError("V11.1 fine apply anchor")
-s=s[:m[0].start()]+"""    uint64_t m55_apply_t=m55_resource_cbuf ? SDL_GetTicksNS() : 0;
+s=s[:m[0].start()]+"""    uint64_t m55_apply_t=m55_ri_pool ? SDL_GetTicksNS() : 0;
     unsigned n = m55_fine_apply(dst, src, plan);
-    uint64_t m55_apply_end=m55_resource_cbuf ? SDL_GetTicksNS() : 0;"""+s[m[0].end():]
+    uint64_t m55_apply_end=m55_ri_pool ? SDL_GetTicksNS() : 0;"""+s[m[0].end():]
 # Aggregate after the existing adaptive observation to minimize influence.
 replace("    atomic_fetch_add_explicit(&m55_pool_compared, plan.budget, memory_order_relaxed);",
-        """    if(m55_resource_cbuf) {
+        """    if(m55_ri_pool) {
         m55_hot.resource_ns[RI_POOL_COMPARE]+=m55_cmp_end-m55_cmp_t;
         ++m55_hot.resource_calls[RI_POOL_COMPARE];
         m55_hot.resource_bytes[RI_POOL_COMPARE]+=plan.budget;
