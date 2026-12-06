@@ -23,7 +23,7 @@ static unsigned m55_work_batch(uint64_t n) {
 replace("static unsigned m55_clock_relation(",helper+"static unsigned m55_clock_relation(")
 replace("       H_PF_ORIG_30,H_PF_SHADOW_30,H_PF_ORIG_60,H_PF_SHADOW_60,H_COUNT };",
         """       H_PF_ORIG_30,H_PF_SHADOW_30,H_PF_ORIG_60,H_PF_SHADOW_60,
-       H_WG_N,H_WG_HITCH,H_WG_WALL,H_WG_BLOCKED,H_WG_CPU,H_WG_CPU_N,H_WG_CPU_MISS,
+       H_WG_N,H_WG_HITCH,H_WG_WALL,H_WG_BLOCKED,H_WG_BLOCKED_N,H_WG_CPU,H_WG_CPU_N,H_WG_CPU_MISS,
        H_WG_WALL0,H_WG_WALL1,H_WG_WALL2,H_WG_WALL3,
        H_WG_CPU0,H_WG_CPU1,H_WG_CPU2,H_WG_CPU3,
        H_WR_N,H_WR_CPU_N,H_WR_CPU_MISS,H_WR_CPU,H_WR_WALL,H_WR_EXEC,H_WR_PRESENT,
@@ -32,8 +32,8 @@ replace("       H_PF_ORIG_30,H_PF_SHADOW_30,H_PF_ORIG_60,H_PF_SHADOW_60,H_COUNT 
        H_WB_1,H_WB_2_8,H_WB_9,H_WB_OVER1,H_WB_OVER2_8,H_WB_OVER9,H_COUNT };""")
 replace("#undef H\n}",
 r"""    if(m55_gpu_on()) {
-        LOG("[M55 HORIZON GAME WORK] windows %llu hitches %llu wall_ns %llu blocked_ns %llu cpu_ns %llu cpu_valid %llu cpu_missing %llu wall_le60 %llu wall_le30 %llu wall_le20 %llu wall_gt20 %llu cpu_le60 %llu cpu_le30 %llu cpu_le20 %llu cpu_gt20 %llu\n",
-            H(H_WG_N),H(H_WG_HITCH),H(H_WG_WALL),H(H_WG_BLOCKED),H(H_WG_CPU),H(H_WG_CPU_N),H(H_WG_CPU_MISS),
+        LOG("[M55 HORIZON GAME WORK] windows %llu hitches %llu wall_ns %llu blocked_ns %llu blocked_valid %llu cpu_ns %llu cpu_valid %llu cpu_missing %llu wall_le60 %llu wall_le30 %llu wall_le20 %llu wall_gt20 %llu cpu_le60 %llu cpu_le30 %llu cpu_le20 %llu cpu_gt20 %llu\n",
+            H(H_WG_N),H(H_WG_HITCH),H(H_WG_WALL),H(H_WG_BLOCKED),H(H_WG_BLOCKED_N),H(H_WG_CPU),H(H_WG_CPU_N),H(H_WG_CPU_MISS),
             H(H_WG_WALL0),H(H_WG_WALL1),H(H_WG_WALL2),H(H_WG_WALL3),H(H_WG_CPU0),H(H_WG_CPU1),H(H_WG_CPU2),H(H_WG_CPU3));
         LOG("[M55 HORIZON RENDER WORK] presents %llu cpu_valid %llu cpu_missing %llu cpu_ns %llu request_wall_ns %llu exec_ns %llu present_ns %llu fence_ns %llu call_ns %llu lists %llu cpu_le60 %llu cpu_le30 %llu cpu_le20 %llu cpu_gt20 %llu wall_le60 %llu wall_le30 %llu wall_le20 %llu wall_gt20 %llu\n",
             H(H_WR_N),H(H_WR_CPU_N),H(H_WR_CPU_MISS),H(H_WR_CPU),H(H_WR_WALL),H(H_WR_EXEC),H(H_WR_PRESENT),
@@ -66,7 +66,7 @@ void vk_m55_render_work(uint64_t host,uint64_t wall,uint64_t cpu,bool valid,
     } else m55_render_add(H_WR_CPU_MISS,1);
     bool hitch=wall>100000000ull || (valid && cpu>100000000ull);
     if((!(++samples&63u)) || (hitch && (++slow<=24 || !(slow&63u))))
-        LOG("[M55 RENDER WORK SAMPLE] host_ns %llu present_id %llu wall_ns %llu cpu_ns %llu cpu_valid %u exec_ns %llu present_ns %llu fence_ns %llu call_ns %llu lists %llu\n",
+        LOG("[M55 RENDER WORK SAMPLE] host_ns %llu present_sample %llu wall_ns %llu cpu_ns %llu cpu_valid %u exec_ns %llu present_ns %llu fence_ns %llu call_ns %llu lists %llu\n",
             (unsigned long long)host,(unsigned long long)samples,(unsigned long long)wall,
             (unsigned long long)cpu,(unsigned)valid,(unsigned long long)exec,(unsigned long long)present,
             (unsigned long long)fence,(unsigned long long)call,(unsigned long long)lists);
@@ -98,13 +98,18 @@ r"""#ifdef __ANDROID__
         struct timespec ts;
         bool ok=clock_gettime(CLOCK_THREAD_CPUTIME_ID,&ts)==0;
         uint64_t cpu=ok ? (uint64_t)ts.tv_sec*1000000000ull+(uint64_t)ts.tv_nsec : 0;
-        bool valid=!first && ok && have_cpu && prev_host==now-p && cpu>=prev_cpu;
+        bool same_window=!first && prev_host==now-p;
+        bool valid=same_window && ok && have_cpu && cpu>=prev_cpu;
+        bool blocked_valid=same_window && wt<=p;
         uint64_t used=valid ? cpu-prev_cpu : 0;
         prev_cpu=cpu;prev_host=now;have_cpu=ok;
         if(!first) {
             m55_render_add(H_WG_N,1);
             m55_render_add(H_WG_WALL,p);
-            m55_render_add(H_WG_BLOCKED,wt);
+            if(blocked_valid) {
+                m55_render_add(H_WG_BLOCKED,wt);
+                m55_render_add(H_WG_BLOCKED_N,1);
+            }
             m55_render_add(H_WG_WALL0+m55_work_bin(p),1);
             if(valid) {
                 m55_render_add(H_WG_CPU_N,1);
@@ -114,9 +119,9 @@ r"""#ifdef __ANDROID__
             bool hitch=p>100000000ull;
             if(hitch) m55_render_add(H_WG_HITCH,1);
             if((!(++samples&63u)) || (hitch && (++hitches<=24 || !(hitches&63u))))
-                LOG("[M55 GAME WORK SAMPLE] host_ns %llu window %llu period_ns %llu blocked_ns %llu cpu_ns %llu cpu_valid %u hitch %u\n",
+                LOG("[M55 GAME WORK SAMPLE] host_ns %llu window %llu period_ns %llu blocked_ns %llu blocked_valid %u cpu_ns %llu cpu_valid %u hitch %u\n",
                     (unsigned long long)now,(unsigned long long)samples,(unsigned long long)p,
-                    (unsigned long long)wt,(unsigned long long)used,(unsigned)valid,(unsigned)hitch);
+                    (unsigned long long)wt,(unsigned)blocked_valid,(unsigned long long)used,(unsigned)valid,(unsigned)hitch);
         }
     }
 #endif
