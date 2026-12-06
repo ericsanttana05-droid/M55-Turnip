@@ -10,10 +10,10 @@ WORKDIR="$REPO_ROOT/turnip_workdir"
 INSTALL_DIR="$WORKDIR/install"
 NDKVER="android-ndk-r29"
 NDK="$WORKDIR/$NDKVER/toolchains/llvm/prebuilt/linux-x86_64/bin"
-MIN_API=28
-ANDROID_API="${ANDROID_API:-28}"
-EXPERIMENTAL_PATCHES="${EXPERIMENTAL_PATCHES:-0}"
-MESA_COMMIT="${MESA_COMMIT:-c5ef4bdfabf2e1a76d5e41ab8e5d75ddbc121275}"
+ANDROID_API="${ANDROID_API:-35}"
+case "$ANDROID_API" in 28|35) ;; *) echo "Expected API 28 or 35" >&2; exit 1;; esac
+MIN_API="$ANDROID_API"
+MESA_COMMIT="c5ef4bdfabf2e1a76d5e41ab8e5d75ddbc121275"
 
 log() { echo -e "${green}$*${nocolor}"; }
 die() { echo -e "${red}$*${nocolor}" >&2; exit 1; }
@@ -46,163 +46,6 @@ prepare_workdir() {
         git -C "$WORKDIR/mesa" fetch -q --depth=1 origin refs/heads/main
     fi
     git -C "$WORKDIR/mesa" checkout -q --detach FETCH_HEAD
-}
-
-apply_patch() {
-    local patch_file="$REPO_ROOT/patches/$1"
-    log "Aplicando $1..."
-    git apply --check "$patch_file"
-    git apply "$patch_file"
-}
-
-apply_unified_patches() {
-    local script patch_file
-
-    apply_patch a8xx/0001-device-compatibility.patch
-    for script in a8xx/apply_a8xx_gpus.py a8xx/a8xx_gpu_ids.py \
-                  a7xx/apply_a7xx_gen1_quirks.py \
-                  android/fix_gralloc_flushall.py android/add_aimapper_gralloc.py \
-                  android/add_ubwc_swapchain_usage.py; do
-        python3 -B "$REPO_ROOT/patches/$script"
-    done
-
-    for patch_file in "$REPO_ROOT"/patches/a8xx/mesh-and-compute/*.patch; do
-        apply_patch "a8xx/mesh-and-compute/$(basename "$patch_file")"
-    done
-    apply_patch a8xx/0002-scope-pipeline-and-mesh-to-a8xx.patch
-    apply_patch a7xx/0001-oneui-ubwc-hint.patch
-    # Keep upstream LRZ behavior until the A6xx workaround is rebased.
-    log "M55 baseline: skipping incompatible D32S8 LRZ patch"
-    apply_patch a6xx/0002-kgsl-context-recovery.patch
-    apply_patch common/tu-vauzi-mutable-ubwc.patch
-    python3 -B "$REPO_ROOT/patches/a8xx/restore_gen8_profiles.py"
-
-    for script in a8xx/apply_a8xx_cat4_rpt.py a8xx/a8xx_resolve_cr_cntl.py \
-                  a8xx/a8xx_lrz_color_mask.py; do
-        python3 -B "$REPO_ROOT/patches/$script"
-    done
-
-    grep -Fq 'U_GRALLOC_TYPE_AIMAPPER' src/util/u_gralloc/u_gralloc.h
-    grep -Fq 'name="Adreno (TM) 825"' src/freedreno/common/freedreno_devices.py
-    grep -Fq '0x44041430' src/freedreno/common/freedreno_devices.py
-    grep -Fq '0x44051431' src/freedreno/common/freedreno_devices.py
-    grep -Fq 'vk_memory_budget_used(physical_device->memory_budget, 0)' src/freedreno/vulkan/tu_device.cc
-    python3 -m py_compile src/freedreno/common/freedreno_devices.py
-}
-
-apply_m55_gmem_tuning() {
-    log "Build 12: prefer GMEM on FD644 (0x06060201)"
-    python3 - <<'PYGMEM'
-from pathlib import Path
-p = Path("src/freedreno/vulkan/tu_autotune.cc")
-s = p.read_text()
-old = """      else if (device->instance->drirc.perf.autotune_algo)
-         algo_strv = device->instance->drirc.perf.autotune_algo;
-
-      if (!algo_strv.empty()) {"""
-new = """      else if (device->instance->drirc.perf.autotune_algo)
-         algo_strv = device->instance->drirc.perf.autotune_algo;
-
-      /* M55 Build 12: prefer GMEM on FD644 only. Preserve explicit
-       * environment overrides and non-bandwidth application profiles.
-       * Keep all existing render-mode safety checks intact.
-       */
-      if (!algo_str && (algo_strv.empty() || algo_strv == "bandwidth") &&
-          device->physical_device->dev_id.chip_id == 0x06060201) {
-         algo_strv = "prefer_gmem";
-         mesa_logi("M55 Build 12: FD644 prefer_gmem");
-      }
-
-      if (!algo_strv.empty()) {"""
-if s.count(old) != 1:
-    raise SystemExit("M55 autotune anchor missing or ambiguous; review pinned Mesa")
-p.write_text(s.replace(old, new, 1))
-PYGMEM
-    git diff --check -- src/freedreno/vulkan/tu_autotune.cc
-    git diff -- src/freedreno/vulkan/tu_autotune.cc
-}
-
-apply_m55_shader_cache() {
-    log "Build 12: BOTW private persistent shader cache"
-    python3 - <<'PYCACHE'
-from pathlib import Path
-patches = [
-    ("src/util/disk_cache_os.c", [
-  [
-    "const char *\ndisk_cache_generate_cache_dir(",
-    "#if DETECT_OS_ANDROID\n/* Build 12: only the two exact BOTWRecompAndroid main process names, primary user,\n * and an existing writable app-owned cache directory. No environment\n * mutation, root, shared storage, or changes to Android permissions.\n */\nstatic const char *\nm55_botw_private_cache_dir(void)\n{\n   static const char original[] = \"com.botwrecomp.android\";\n   static const char m55[] = \"com.botwrecomp.android.m55.v2\";\n   char process[sizeof(m55) + 1];\n   struct stat st;\n   uid_t uid = getuid();\n\n   if (uid < 10000 || uid >= 20000 || uid != geteuid())\n      return NULL;\n\n   int fd = open(\"/proc/self/cmdline\", O_RDONLY | O_CLOEXEC);\n   if (fd < 0)\n      return NULL;\n   ssize_t n = read(fd, process, sizeof(process));\n   close(fd);\n   const char *path = NULL;\n   if (n == (ssize_t)sizeof(m55) && memcmp(process, m55, sizeof(m55)) == 0)\n      path = \"/data/user/0/com.botwrecomp.android.m55.v2/cache\";\n   else if (n == (ssize_t)sizeof(original) && memcmp(process, original, sizeof(original)) == 0)\n      path = \"/data/user/0/com.botwrecomp.android/cache\";\n   if (!path)\n      return NULL;\n\n   if (lstat(path, &st) != 0 || !S_ISDIR(st.st_mode) ||\n       st.st_uid != uid || access(path, W_OK | X_OK) != 0)\n      return NULL;\n\n   return path;\n}\n#endif\n\nconst char *\ndisk_cache_generate_cache_dir("
-  ],
-  [
-    "   if (path) {\n      path = concatenate_and_mkdir(mem_ctx, path, cache_dir_name, mkdir);",
-    "#if DETECT_OS_ANDROID\n   if (!path)\n      path = m55_botw_private_cache_dir();\n#endif\n\n   if (path) {\n      path = concatenate_and_mkdir(mem_ctx, path, cache_dir_name, mkdir);"
-  ],
-  [
-    "#if defined(SHADER_CACHE_DISABLE_BY_DEFAULT) || DETECT_OS_ANDROID\n   bool disable_by_default = true;",
-    "#if DETECT_OS_ANDROID\n   bool disable_by_default = m55_botw_private_cache_dir() == NULL;\n#elif defined(SHADER_CACHE_DISABLE_BY_DEFAULT)\n   bool disable_by_default = true;"
-  ]
-]),
-    ("src/util/disk_cache.c", [
-  [
-    "   cache->stats.enabled = debug_get_bool_option(\"MESA_SHADER_CACHE_SHOW_STATS\",\n                                                false);",
-    "   bool m55_cache = false;\n#if DETECT_OS_ANDROID\n   static const char original_prefix[] = \"/data/user/0/com.botwrecomp.android/cache/\";\n   static const char m55_prefix[] = \"/data/user/0/com.botwrecomp.android.m55.v2/cache/\";\n   m55_cache = strncmp(cache->path, m55_prefix, sizeof(m55_prefix) - 1) == 0 ||\n               strncmp(cache->path, original_prefix, sizeof(original_prefix) - 1) == 0;\n#endif\n   cache->stats.enabled = debug_get_bool_option(\"MESA_SHADER_CACHE_SHOW_STATS\",\n                                                m55_cache);"
-  ],
-  [
-    "   cache->path_init_failed = false;\n\n path_fail:",
-    "   cache->path_init_failed = false;\n   if (m55_cache)\n      mesa_logi(\"M55 Build 12: BOTW persistent shader cache active\");\n\n path_fail:"
-  ]
-]),
-]
-for filename, edits in patches:
-    p = Path(filename)
-    s = p.read_text()
-    for old, new in edits:
-        if s.count(old) != 1:
-            raise SystemExit("Build 12 anchor missing or ambiguous: " + filename + ": " + old)
-        s = s.replace(old, new, 1)
-    p.write_text(s)
-PYCACHE
-    git diff --check -- src/util/disk_cache_os.c src/util/disk_cache.c
-    git diff -- src/util/disk_cache_os.c src/util/disk_cache.c
-}
-
-apply_m55_pipeline_pool() {
-    log "Build 12: FD644/KGSL pipeline and shader BO pool 512 KiB"
-    python3 - <<'PYPOOL'
-from pathlib import Path
-p = Path("src/freedreno/vulkan/tu_device.cc")
-s = p.read_text()
-old = """   tu_bo_suballocator_init(
-      &device->pipeline_suballoc, device, 128 * 1024,
-      static_cast<enum tu_bo_alloc_flags>(TU_BO_ALLOC_GPU_READ_ONLY |
-                                          TU_BO_ALLOC_ALLOW_DUMP |
-                                          TU_BO_ALLOC_INTERNAL_RESOURCE),
-      "pipeline_suballoc");"""
-new = """   /* M55 Build 12: pack long-lived shader and pipeline allocations in
-    * moderately larger BOs on FD644/KGSL. Keep upstream allocation,
-    * alignment, lifetime, refcount and synchronization semantics.
-    */
-   {
-      const bool m55_pipeline_pool =
-         is_kgsl(physical_device->instance) &&
-         physical_device->dev_id.chip_id == 0x06060201;
-      const uint32_t pipeline_pool_size =
-         m55_pipeline_pool ? 512 * 1024 : 128 * 1024;
-      if (m55_pipeline_pool)
-         mesa_logi("M55 Build 12: FD644 pipeline pool 512 KiB");
-
-      tu_bo_suballocator_init(
-         &device->pipeline_suballoc, device, pipeline_pool_size,
-         static_cast<enum tu_bo_alloc_flags>(TU_BO_ALLOC_GPU_READ_ONLY |
-                                             TU_BO_ALLOC_ALLOW_DUMP |
-                                             TU_BO_ALLOC_INTERNAL_RESOURCE),
-         "pipeline_suballoc");
-   }"""
-if s.count(old) != 1:
-    raise SystemExit("Build 12 pipeline pool anchor missing or ambiguous")
-p.write_text(s.replace(old, new, 1))
-PYPOOL
-    git diff --check -- src/freedreno/vulkan/tu_device.cc
-    git diff -- src/freedreno/vulkan/tu_device.cc
 }
 
 apply_android_ndk_fixes() {
@@ -276,10 +119,6 @@ EOF
         -Dbuildtype=release \
         -Dstrip=true \
         -Db_lto=false \
-        -Dshader-cache=enabled \
-        -Dshader-cache-max-size=256M \
-        -Dc_args=-mtune=cortex-a710 \
-        -Dcpp_args=-mtune=cortex-a710 \
         -Dplatforms=android \
         -Dvideo-codecs= \
         -Dplatform-sdk-version="$ANDROID_API" \
@@ -302,7 +141,7 @@ package_driver() {
     header_version="$(awk '$2 == "VK_HEADER_VERSION" {print $3}' include/vulkan/vulkan_core.h)"
     [[ "$header_version" =~ ^[0-9]+$ ]] || die "VK_HEADER_VERSION inválido"
     output_dir="$INSTALL_DIR/lib"
-    archive="$WORKDIR/Turnip_v27.0.0-R3.zip"
+    archive="$WORKDIR/M55-Turnip-B19-Clean-API${ANDROID_API}.zip"
 
     python3 - "$mesa_sha" "$header_version" "$MIN_API" "$output_dir/meta.json" <<'PYMETA'
 import json
@@ -312,10 +151,10 @@ from pathlib import Path
 commit, header_version, min_api, output = sys.argv[1:]
 meta = {
     "schemaVersion": 1,
-    "name": "M55 Turnip Build 16 IR3 Diagnostics",
-    "description": f"Mesa {commit}; FD644 hybrid bandwidth + big_gmem (upstream safety checks); BOTW original and M55 private persistent shader cache; 256M default cache budget; FD644/KGSL 512 KiB shader and pipeline BO pool; upstream IR3 adaptive wavesize; Cortex-A710 tuning; FD644/KGSL main/draw initial BO 32 KiB; oversized idle suballoc BO recycling limit 4x default; wide KGSL mmap offset; robust private-cache argv0 routing; optional bounded FD644 IR3 statistics",
-    "author": "StevenMXZ",
-    "packageVersion": "16",
+    "name": f"M55 Turnip B19 Clean API {min_api}",
+    "description": f"Mesa {commit}; NDK r29 API {min_api}; upstream performance policy; Android build compatibility fixes only",
+    "author": "M55-Turnip project (Mesa upstream)",
+    "packageVersion": f"19-api{min_api}",
     "vendor": "Mesa",
     "driverVersion": f"Vulkan 1.4.{header_version}",
     "minApi": int(min_api),
@@ -336,27 +175,49 @@ main() {
     check_deps
     prepare_workdir
     cd "$WORKDIR/mesa"
-
-    log "Mesa: $(git rev-parse HEAD)"
-    if [ "$EXPERIMENTAL_PATCHES" = 1 ]; then
-        apply_unified_patches
-    else
-        log "Diagnostic baseline: upstream Mesa without experimental patches"
-    fi
-    apply_m55_gmem_tuning
-    apply_m55_shader_cache
-    apply_m55_pipeline_pool
-    log "Build 12: upstream IR3 adaptive wavesize (wave64/wave128), no forced fragment waves"
+    [ "$(git rev-parse HEAD)" = "$MESA_COMMIT" ] || die "Unexpected Mesa revision"
+    log "B19 Clean: Mesa $(git rev-parse HEAD), API $ANDROID_API, no M55 performance patches"
     apply_android_ndk_fixes
-    python3 "$REPO_ROOT/tests/m55_build13_cs.py" "$WORKDIR/mesa"
-    python3 "$REPO_ROOT/tests/m55_build14_gmem.py" "$WORKDIR/mesa"
-    python3 "$REPO_ROOT/tests/m55_build15_memory.py" "$WORKDIR/mesa"
-    python3 "$REPO_ROOT/tests/m55_build16_ir3.py" "$WORKDIR/mesa"
     git diff --check
-    git diff --binary > "$WORKDIR/m55-build16.patch"
-    python3 "$REPO_ROOT/tests/test_build16_cache.py" "$WORKDIR/mesa"
+    git diff --name-only > "$WORKDIR/changed-files.txt"
+    python3 - "$WORKDIR/changed-files.txt" <<'PY'
+import sys
+from pathlib import Path
+allowed = {"include/android_stub/cutils/native_handle.h", "src/util/u_gralloc/u_gralloc_fallback.c", "src/vulkan/runtime/vk_android.c", "meson.build"}
+changed=set(Path(sys.argv[1]).read_text().splitlines())
+assert changed <= allowed, changed-allowed
+print("PASS: only allowlisted Android build compatibility files changed", sorted(changed))
+PY
+    git diff --binary > "$WORKDIR/m55-build19-api${ANDROID_API}.patch"
     build_android
     package_driver
+    python3 - "$INSTALL_DIR/lib/libvulkan_freedreno.so" "$ANDROID_API" <<'PY'
+import struct,sys
+from pathlib import Path
+data=Path(sys.argv[1]).read_bytes()
+assert data[:6]==b"\x7fELF\x02\x01"
+assert struct.unpack_from("<H",data,18)[0]==183
+# Parse actual ELF64 SHT_NOTE sections to verify Android API and NDK.
+shoff=struct.unpack_from("<Q",data,40)[0]
+entsize,count=struct.unpack_from("<HH",data,58)
+notes=[]
+for i in range(count):
+    sh=struct.unpack_from("<IIQQQQIIQQ",data,shoff+i*entsize)
+    if sh[1]!=7: continue
+    off,end=sh[4],sh[4]+sh[5]
+    while off+12<=end:
+        namesz,descsz,typ=struct.unpack_from("<III",data,off)
+        off+=12
+        name=data[off:off+namesz].rstrip(b"\0")
+        off+=(namesz+3)&~3
+        desc=data[off:off+descsz]
+        off+=(descsz+3)&~3
+        if name==b"Android" and typ==1: notes.append(desc)
+assert len(notes)==1 and len(notes[0])>=68
+assert struct.unpack_from("<I",notes[0])[0]==int(sys.argv[2]), notes[0][:4]
+assert notes[0][4:68].split(b"\0")[0]==b"r29"
+print("PASS: ARM64 ELF, Android API",sys.argv[2],"NDK r29")
+PY
 }
 
 main "$@"
