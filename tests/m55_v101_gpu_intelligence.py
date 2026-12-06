@@ -106,11 +106,9 @@ replace("        cq[cur_sub].presentation = wait != VK_NULL_HANDLE || signal != 
         """        cq[cur_sub].presentation = wait != VK_NULL_HANDLE || signal != VK_NULL_HANDLE;
         cq[cur_sub].m55_passes=m55_gpu_passes;
         cq[cur_sub].m55_dispatches=m55_gpu_dispatches;""")
-replace("    cur_sub = (cur_sub + 1) % m55_sub_slots;",
-        """    cur_sub = (cur_sub + 1) % m55_sub_slots;
-#ifdef __ANDROID__
-    m55_gpu_passes=m55_gpu_dispatches=0;
-#endif""")
+replace("    cur_sub = (int)m55_sub_next((unsigned)cur_sub,m55_sub_slots);",
+        """    cur_sub = (int)m55_sub_next((unsigned)cur_sub,m55_sub_slots);
+    m55_gpu_passes=m55_gpu_dispatches=0;""")
 replace("    stat_passes++;",
         """    stat_passes++;
 #ifdef __ANDROID__
