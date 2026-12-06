@@ -86,9 +86,8 @@ local("    atomic_fetch_add_explicit(&m55_pool_compared, plan.budget, memory_ord
 # Matched timing excludes existing adaptive probes and policy counter writes.
 # Slot publication and actual byte accounting stay exactly the same.
 s=s[:a]+part+s[b:]
-replace("    if (!m55_pool_enabled) return;\n    uint64_t sh_try=",
-r"""    if (!m55_pool_enabled) return;
-    if(m55_memory_compare) {
+replace("    uint64_t sh_try=atomic_exchange_explicit(&m55_share_tries,0,memory_order_relaxed);",
+r"""    if(m55_memory_compare) {
         uint64_t calls=atomic_exchange_explicit(&m55_mi_calls,0,memory_order_relaxed);
         uint64_t bytes=atomic_exchange_explicit(&m55_mi_bytes,0,memory_order_relaxed);
         uint64_t samples=atomic_exchange_explicit(&m55_mi_samples,0,memory_order_relaxed);
@@ -101,7 +100,7 @@ r"""    if (!m55_pool_enabled) return;
             (unsigned long long)samples,(unsigned long long)ns,(unsigned long long)initialized,
             (unsigned long long)isamples,(unsigned long long)ins);
     }
-    uint64_t sh_try=""")
+    uint64_t sh_try=atomic_exchange_explicit(&m55_share_tries,0,memory_order_relaxed);""")
 replace("[M55 V11.1] session diag","[M55 V11.2] session diag")
 for x in ("m55_pool_writable(slots[k].seq, done, pending)",
           "return pending && (!last || (last < pending && last <= done));",
