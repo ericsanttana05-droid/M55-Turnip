@@ -10,7 +10,7 @@ s=p.read_text()
 def replace(old,new):
     global s
     if s.count(old)!=1:
-        raise RuntimeError("Unexpected V10.1 anchor: "+old)
+        raise RuntimeError("Unexpected V10.1 anchor (%d matches): %s"%(s.count(old),old))
     s=s.replace(old,new,1)
 # No extra GPU queries or waits. Per-submission work composition rather
 # than artificial per-pass barriers or forced GPU profiling flushes.
@@ -140,8 +140,8 @@ replace('!strcmp(diag,"14") || !strcmp(diag,"15"))) return M55_SUB_MID;',
         '!strcmp(diag,"14") || !strcmp(diag,"15") || !strcmp(diag,"16"))) return M55_SUB_MID;')
 replace('!strcmp(h_diag,"14") || !strcmp(h_diag,"15")) && vk_driver_is_turnip();',
         '!strcmp(h_diag,"14") || !strcmp(h_diag,"15") || !strcmp(h_diag,"16")) && vk_driver_is_turnip();')
-replace('!strcmp(h_diag,"14") || !strcmp(h_diag,"15"));',
-        '!strcmp(h_diag,"14") || !strcmp(h_diag,"15") || !strcmp(h_diag,"16"));')
+replace(r"""bool h_enable=h_diag && ((h_diag[0]>='1' && h_diag[0]<='9' && h_diag[1]=='\0') || !strcmp(h_diag,"10") || !strcmp(h_diag,"11") || !strcmp(h_diag,"12") || !strcmp(h_diag,"13") || !strcmp(h_diag,"14") || !strcmp(h_diag,"15"));""",
+        r"""bool h_enable=h_diag && ((h_diag[0]>='1' && h_diag[0]<='9' && h_diag[1]=='\0') || !strcmp(h_diag,"10") || !strcmp(h_diag,"11") || !strcmp(h_diag,"12") || !strcmp(h_diag,"13") || !strcmp(h_diag,"14") || !strcmp(h_diag,"15") || !strcmp(h_diag,"16"));""")
 replace('(!strcmp(diag,"2") || !strcmp(diag,"11") || !strcmp(diag,"12") || !strcmp(diag,"14") || !strcmp(diag,"15"));',
         '(!strcmp(diag,"2") || !strcmp(diag,"11") || !strcmp(diag,"12") || !strcmp(diag,"14") || !strcmp(diag,"15") || !strcmp(diag,"16"));')
 replace('    bool h_shader=h_diag && (!strcmp(h_diag,"14") || !strcmp(h_diag,"15"));',
