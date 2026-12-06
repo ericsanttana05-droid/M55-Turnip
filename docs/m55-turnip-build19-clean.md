@@ -1,0 +1,12 @@
+# B19 Clean — controlled Android API comparison
+
+The earlier B17 and B18 branches already exist; this separate B19 branch is the clean-reference experiment. It does not replace the R3 or B16 driver or modify BOTWRecomp.
+
+Both variants use Mesa c5ef4bdfabf2e1a76d5e41ab8e5d75ddbc121275, NDK r29, arm64, KGSL, release build, Vulkan beta enabled, no LTO. The only intended difference between the two B19 builds is the Android compiler target and Meson platform-sdk-version (28 versus 35), with corresponding honest minApi metadata and distinct package identity. No M55 performance patches, custom autotune, big GMEM, custom BO sizing/recycling, IR3 diagnostics, private cache changes, or CPU tuning. Existing Android NDK compatibility fixes only; an allowlist verifies changed tracked paths and the published patch documents them. This is not bit-for-bit upstream or a reconstruction of R3: R3's exact source modifications and flags are unknown. A build targeting API35 may require Android 15 or later.
+
+The supplied R3 and B16 packages declare the same Mesa revision and contain ARM64 binaries with Android ELF notes r29, API35 and API28 respectively. The R3 meta.json claims minApi28 despite its API35 compiler target; this experiment does not copy that mismatch. Build IDs differ. The API level is a plausible contributor, not a proven explanation of the observed FPS difference.
+
+## Field protocol
+Use BOTWRecomp V10.1 (versionCode106), LARECOMP_M55_DIAG=16, same VMA64, graphics settings, route and starting temperature. Use driver selection inside the application; do not replace system libraries. Run each driver twice to distinguish cold/warm cache, without manually deleting shader data or sharing native pipeline caches across incompatible drivers. Preserve existing R3 as rollback. Compare B19 API35 versus API28 first, then R3 versus B19 API35, then B16 as reference. Record actual driver identity and app version in log, visual integrity, sustained FPS from logs, SyncWait per frame, UBO fallback, peak graphics memory, SoC/battery temperatures. No overclock or thermal changes. No promise of performance gains.
+
+CI verifies target API and NDK from actual ELF notes, ARM64 header, allowed source changes and import ZIP layout. Actual rendering and performance need device tests. Releases are separate experimental prereleases; each includes driver ZIP, source patch, build script, Meson build options and hashes. Upstream Mesa source is identified by the pinned commit; no R3 binary or proprietary code is redistributed.
