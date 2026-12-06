@@ -91,8 +91,8 @@ static void m55_offset_plan(const VkBindingInfo *binds,int count,DescriptorPlan 
     o->valid=nd==o->nd;
 }
 // Check the actual emitted writes before modifying any offset. The total
-// and each planned dynamic position are checked on every call. Sampled
-// calls additionally verify all emitted dynamic positions and order.
+// and all emitted dynamic positions are checked on every call. Sampled
+// calls independently reconstruct the legacy order as well.
 static bool m55_offset_apply(const M55OffsetPlan *o,int n,
                             const VkWriteDescriptorSet *w,VkDescriptorBufferInfo *bi,
                             uint32_t *dyn,uint32_t *ndyn,bool audit) {
@@ -102,6 +102,9 @@ static bool m55_offset_apply(const M55OffsetPlan *o,int n,
         if(i>=(unsigned)n || w[i].descriptorType!=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC ||
            w[i].dstBinding!=o->binding[k] || w[i].pBufferInfo!=&bi[i]) return false;
     }
+    unsigned actual=0;
+    for(int i=0;i<n;i++) actual+=w[i].descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    if(actual!=o->nd) return false;
     if(audit) {
         unsigned order[MAX_BIND],nd=0;
         for(int i=0;i<n;i++) {
@@ -212,6 +215,7 @@ int main(void) {
     assert(bi[0].offset==10 && bi[1].offset==11);
     w[4].dstBinding=18;w[2].descriptorType=2;
     assert(!m55_offset_apply(&p.offsets,5,w,bi,dyn,&nd,true));
+    assert(!m55_offset_apply(&p.offsets,5,w,bi,dyn,&nd,false));
     assert(bi[0].offset==10 && bi[1].offset==11);
     w[2].descriptorType=1;
     assert(m55_offset_apply(&p.offsets,5,w,bi,0,0,false));
