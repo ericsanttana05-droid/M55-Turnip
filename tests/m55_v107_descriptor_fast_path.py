@@ -21,6 +21,16 @@ def extend_mode(text):
     if not n: raise RuntimeError("V10.7 missing mode 16 checks")
     return text
 s=extend_mode(s)
+# Preserve the exact V7.3 lookup and cache publication block, including
+# the V10.6 sampled hit/miss and driver timing. No cache edits in V10.7.
+cache_start = '        static struct { M55SetKey keys[2]; VkDescriptorSet ds[2]; } cache[4096];'
+cache_end = '        cache[slot].ds[0] = ds;'
+def cache_block(text):
+    if text.count(cache_start)!=1 or text.count(cache_end)!=1:
+        raise RuntimeError('Unexpected V7.3 descriptor cache structure')
+    a=text.index(cache_start); b=text.index(cache_end,a)+len(cache_end)
+    return text[a:b]
+original_cache=cache_block(s)
 replace("    uint64_t ns[CH_COUNT],calls[CH_COUNT],hits,misses;",
         "    uint64_t ns[CH_COUNT],calls[CH_COUNT],hits,misses;\n    uint64_t plan_calls,legacy_calls,visits,baseline_visits,dyn_offsets,dyn_shifts;")
 replace("       H_CH_CALL0,H_CH_CALL1,H_CH_CALL2,H_CH_CALL3,H_CH_CALL4,H_CH_CALL5,H_CH_CALL6,H_CH_CALL7,H_CH_CALL8,H_CH_CALL9,H_COUNT };",
@@ -105,12 +115,18 @@ replace("        m55_render_add(H_CH_MISS,m55_hot.misses);",
 replace("[M55 V10.6] session diag","[M55 V10.7] session diag")
 for a in ("gpu_busy_total += ns;", "q->out[k][1] = delivered;",
           "if (n) vkUpdateDescriptorSets(g_vk.dev, (uint32_t)n, w, 0, NULL);",
-          "if (!off && cache[slot].seq == seq && cache[slot].h1 == h1 && cache[slot].h2 == h2)",
+          "if (keys[i].seq == seq && keys[i].h1 == h1 && keys[i].h2 == h2)",
+          "int way = m55_v73_way(cache[slot].keys, ways, seq, h1, h2, &hit);",
+          "if (!off && hit) {",
+          "cache[slot].keys[0] = (M55SetKey){seq, h1, h2};",
+          "cache[slot].ds[0] = ds;",
           "if (ndyn) *ndyn = nd;",
           "bi[i].offset = 0;",
           "vkCmdDrawIndexed(cb, icount, inst, 0, base_vertex, base_inst);",
           "plat_frame_work_gpu((uint64_t)(hint_busy * 1e6), no_gpu ? 0 : gpu, budget, (uint64_t)(game_busy * 1e6));"):
     if a not in s: raise RuntimeError("V10.7 invariant missing: "+a)
+if cache_block(s)!=original_cache:
+    raise RuntimeError('V10.7 unexpectedly changed the V7.3 descriptor cache')
 p.write_text(s)
 # Test exact validator with representative metadata, including malformed plans.
 test=r"""
