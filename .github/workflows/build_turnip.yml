@@ -1,8 +1,8 @@
-name: M55 Turnip B19 Clean API Comparison
+name: M55 Turnip B20 R3 Research
 
 on:
   push:
-    branches: [m55-performance-build19-clean]
+    branches: [m55-performance-build20-r3-research]
   workflow_dispatch:
 
 permissions:
@@ -10,15 +10,9 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/m55-performance-build19-clean'
+    if: github.ref == 'refs/heads/m55-performance-build20-r3-research'
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        api: [28, 35]
-    env:
-      ANDROID_API: ${{ matrix.api }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,37 +23,21 @@ jobs:
           sudo apt-get install -y ninja-build unzip flex bison git perl python3-pip glslang-tools curl zip
           pip3 install --break-system-packages meson mako
       - name: Verify shell syntax
-        run: bash -n build_turnip.sh
-      - name: Build and verify driver
-        run: bash build_turnip.sh
-      - name: Collect build provenance
-        run: |
-          mkdir -p dist
-          cp "turnip_workdir/M55-Turnip-B19-Clean-API${ANDROID_API}.zip" dist/
-          cp "turnip_workdir/m55-build19-api${ANDROID_API}.patch" dist/
-          cp turnip_workdir/mesa/build-android-aarch64/meson-info/intro-buildoptions.json dist/
-          cp turnip_workdir/mesa/android-aarch64.txt dist/
-          cp turnip_workdir/changed-files.txt dist/
-          cp build_turnip.sh docs/m55-turnip-build19-clean.md dist/
-          (cd dist && sha256sum * > SHA256SUMS)
+        run: bash -n build_b20_r3.sh
+      - name: Rebuild pinned R3 and verify
+        run: bash build_b20_r3.sh
       - uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
-          name: M55-Turnip-B19-Clean-API${{ matrix.api }}
-          path: |
-            turnip_workdir/install/lib/libvulkan_freedreno.so
-            turnip_workdir/install/lib/meta.json
+          name: M55-Turnip-B20-R3-Research
+          path: dist/
           if-no-files-found: error
       - name: Publish standalone experimental driver
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          archive="dist/M55-Turnip-B19-Clean-API${ANDROID_API}.zip"
-          unzip -tq "$archive"
-          tag="m55-turnip-b19-clean-api${ANDROID_API}"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release already exists; preserving original assets" >&2
-            exit 1
-          fi
-          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B19 Clean API ${ANDROID_API}" --notes-file docs/m55-turnip-build19-clean.md
-          printf '[Download driver ZIP](https://github.com/%s/releases/download/%s/M55-Turnip-B19-Clean-API%s.zip)\n' "$GITHUB_REPOSITORY" "$tag" "$ANDROID_API" >> "$GITHUB_STEP_SUMMARY"
+          unzip -tq dist/M55-Turnip-B20-R3-Research.zip
+          (cd dist && sha256sum -c SHA256SUMS)
+          tag=m55-turnip-b20-r3-research
+          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B20 R3 Research" --notes-file docs/m55-turnip-build20-r3.md
+          printf '[Download driver ZIP](https://github.com/%s/releases/download/%s/M55-Turnip-B20-R3-Research.zip)\n' "$GITHUB_REPOSITORY" "$tag" >> "$GITHUB_STEP_SUMMARY"
