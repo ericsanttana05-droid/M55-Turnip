@@ -1,22 +1,24 @@
-name: M55 Turnip Build 16 IR3 Diagnostics
+name: M55 Turnip B19 Clean API Comparison
 
 on:
   push:
-    branches: [m55-performance-build16]
+    branches: [m55-performance-build19-clean]
   workflow_dispatch:
-
-concurrency:
-  group: m55-turnip-build16
-  cancel-in-progress: false
 
 permissions:
   contents: write
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/m55-performance-build16'
+    if: github.ref == 'refs/heads/m55-performance-build19-clean'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [28, 35]
+    env:
+      ANDROID_API: ${{ matrix.api }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,57 +28,38 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build unzip flex bison git perl python3-pip glslang-tools curl zip
           pip3 install --break-system-packages meson mako
-      - name: Build driver
+      - name: Verify shell syntax
+        run: bash -n build_turnip.sh
+      - name: Build and verify driver
         run: bash build_turnip.sh
-      - name: Prepare named import-ready driver
-        id: package
-        shell: bash
+      - name: Collect build provenance
         run: |
-          python3 - <<'PY'
-          import json, os, re, shutil, zipfile
-          from pathlib import Path
-
-          work = Path("turnip_workdir")
-          lib = work / "install" / "lib"
-          files = ["libvulkan_freedreno.so", "meta.json"]
-          meta = json.loads((lib / "meta.json").read_text())
-          name = re.sub(r"[^A-Za-z0-9._-]+", "-", meta["name"]).strip("-")
-          assert name and name not in {".", ".."}
-          archive = work / "Turnip_v27.0.0-R3.zip"
-          with zipfile.ZipFile(archive) as z:
-              assert sorted(z.namelist()) == sorted(files)
-              assert z.testzip() is None
-              for filename in files:
-                  assert z.read(filename) == (lib / filename).read_bytes()
-          dist = Path("dist")
-          dist.mkdir(exist_ok=True)
-          standalone = dist / (name + ".zip")
-          shutil.copyfile(archive, standalone)
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              print(f"name={name}", file=out)
-              print(f"archive={standalone}", file=out)
-          PY
+          mkdir -p dist
+          cp "turnip_workdir/M55-Turnip-B19-Clean-API${ANDROID_API}.zip" dist/
+          cp "turnip_workdir/m55-build19-api${ANDROID_API}.patch" dist/
+          cp turnip_workdir/mesa/build-android-aarch64/meson-info/intro-buildoptions.json dist/
+          cp turnip_workdir/mesa/android-aarch64.txt dist/
+          cp turnip_workdir/changed-files.txt dist/
+          cp build_turnip.sh docs/m55-turnip-build19-clean.md dist/
+          (cd dist && sha256sum * > SHA256SUMS)
       - uses: actions/upload-artifact@v4
-        id: upload
         continue-on-error: true
         with:
-          name: ${{ steps.package.outputs.name }}
+          name: M55-Turnip-B19-Clean-API${{ matrix.api }}
           path: |
             turnip_workdir/install/lib/libvulkan_freedreno.so
             turnip_workdir/install/lib/meta.json
           if-no-files-found: error
-      - name: Driver download instructions
-        if: steps.upload.outcome == 'success'
-        env:
-          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
-        run: |
-          printf '[Download the import-ready driver ZIP](%s)\n\nImport the downloaded ZIP directly; no extraction is needed.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
-      - name: Publish standalone import-ready driver and patch
+      - name: Publish standalone experimental driver
         env:
           GH_TOKEN: ${{ github.token }}
-          ARCHIVE: ${{ steps.package.outputs.archive }}
         run: |
-          unzip -tq "$ARCHIVE"
-          sha256sum "$ARCHIVE" > dist/SHA256SUMS
-          gh release create "m55-turnip-build16" "$ARCHIVE" dist/SHA256SUMS turnip_workdir/m55-build16.patch build_turnip.sh tests/test_build16_cache.py tests/m55_build13_cs.py tests/m55_build14_gmem.py tests/m55_build15_memory.py tests/m55_build16_ir3.py --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip Build 16 IR3 Diagnostics" --notes-file docs/m55-turnip-build16.md
-          printf '[Direct driver ZIP](https://github.com/%s/releases/tag/m55-turnip-build16)\n' "$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"
+          archive="dist/M55-Turnip-B19-Clean-API${ANDROID_API}.zip"
+          unzip -tq "$archive"
+          tag="m55-turnip-b19-clean-api${ANDROID_API}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; preserving original assets" >&2
+            exit 1
+          fi
+          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B19 Clean API ${ANDROID_API}" --notes-file docs/m55-turnip-build19-clean.md
+          printf '[Download driver ZIP](https://github.com/%s/releases/download/%s/M55-Turnip-B19-Clean-API%s.zip)\n' "$GITHUB_REPOSITORY" "$tag" "$ANDROID_API" >> "$GITHUB_STEP_SUMMARY"
