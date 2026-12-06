@@ -1,43 +1,49 @@
-name: M55 Turnip B20 R3 Research
-
+name: M55 B21 Clock Source Audit
 on:
   push:
-    branches: [m55-performance-build20-r3-research]
+    branches: [m55-performance-build21-clock-research]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
-    if: github.ref == 'refs/heads/m55-performance-build20-r3-research'
+  audit:
+    if: github.ref == 'refs/heads/m55-performance-build21-clock-research'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build unzip flex bison git perl python3-pip glslang-tools curl zip
-          pip3 install --break-system-packages meson mako
-      - name: Verify shell syntax
-        run: bash -n build_b20_r3.sh
-      - name: Rebuild pinned R3 and verify
-        run: bash build_b20_r3.sh
-      - uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: M55-Turnip-B20-R3-Research
-          path: dist/
-          if-no-files-found: error
-      - name: Publish standalone experimental driver
+      - name: Retrieve exact B20 source baseline
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          unzip -tq dist/M55-Turnip-B20-R3-Research.zip
-          (cd dist && sha256sum -c SHA256SUMS)
-          tag=m55-turnip-b20-r3-research
-          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B20 R3 Research" --notes-file docs/m55-turnip-build20-r3.md
-          printf '[Download driver ZIP](https://github.com/%s/releases/download/%s/M55-Turnip-B20-R3-Research.zip)\n' "$GITHUB_REPOSITORY" "$tag" >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          mkdir -p audit/input audit/report
+          gh release download m55-turnip-b20-r3-research --repo "$GITHUB_REPOSITORY" --pattern b20-mesa-source.patch --pattern SHA256SUMS --dir audit/input
+          (cd audit/input && grep '  b20-mesa-source.patch$' SHA256SUMS | sha256sum -c -)
+          git init -q audit/mesa
+          git -C audit/mesa remote add origin https://gitlab.freedesktop.org/mesa/mesa.git
+          git -C audit/mesa fetch --depth=1 origin c5ef4bdfabf2e1a76d5e41ab8e5d75ddbc121275
+          git -C audit/mesa checkout --detach FETCH_HEAD
+          test "$(git -C audit/mesa rev-parse HEAD)" = c5ef4bdfabf2e1a76d5e41ab8e5d75ddbc121275
+      - name: Audit upstream and reconstructed source without modifying driver behavior
+        run: |
+          set -euo pipefail
+          pattern='timestampValidBits|timestampPeriod|CP_ALWAYS_ON_COUNTER|CP_REG_TO_MEM|EV_WRITE_ALWAYSON|gpu_ts_offset|GPU time is reset|tu_CmdWriteTimestamp2|tu_GetQueryPoolResults|GetCalibratedTimestamps|KGSL_PROP_GPU_RESET_STAT|IOCTL_KGSL_GPU_COMMAND|timestamp.*wrap|power cycle'
+          git -C audit/mesa grep -n -i -E -C 4 "$pattern" -- src/freedreno/vulkan > audit/report/upstream-clock.txt
+          git -C audit/mesa apply --check "$PWD/audit/input/b20-mesa-source.patch"
+          git -C audit/mesa apply "$PWD/audit/input/b20-mesa-source.patch"
+          git -C audit/mesa grep -n -i -E -C 4 "$pattern" -- src/freedreno/vulkan > audit/report/b20-clock.txt
+          git -C audit/mesa diff -- src/freedreno/vulkan > audit/report/b20-vulkan-changes.patch
+          git -C audit/mesa rev-parse HEAD > audit/report/mesa-revision.txt
+          diff -u audit/report/upstream-clock.txt audit/report/b20-clock.txt > audit/report/clock-excerpts.diff || test "$?" -eq 1
+          printf 'Read-only source audit. No new driver binary, no thermal or synchronization modification.\n' > audit/report/README.txt
+          printf 'Source audit complete. Review timestamp query versus tracing paths separately.\n' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B21-clock-source-audit
+          path: audit/report/
+          if-no-files-found: error
