@@ -52,10 +52,11 @@ r"""            if(m55_gpu_on()) {
                 // First 24 anomalies, then periodic samples, plus recovery
                 // at the first disjoint interval after a contained run.
                 static bool contained;
-                bool recover=contained && relation==1;
+                bool recover=contained && relation==1 && burst<48;
                 bool anomaly=back_start || back_end || seq_back || relation==3;
                 bool sample=(q->seq&255u)==0 || recover;
                 if(anomaly && burst<24) { sample=true; ++burst; }
+                if(recover) ++burst;
                 if(sample)
                     LOG("[M55 GPU CLOCK SAMPLE] seq %llu prev_seq %llu tick_start %llu tick_end %llu prior_tick_start %llu prior_tick_end %llu ns_start %lld ns_end %lld high_end_ns %lld period_ns %.9g relation %u back_start %u back_end %u seq_back %u recover %u host_ns %llu\n",
                         (unsigned long long)q->seq,(unsigned long long)prev_seq,
@@ -73,7 +74,7 @@ replace("    m55_shader_end(HS_PIPE_CS,hs_t,m55_shader_vk_result(r));",
 r"""    m55_shader_end(HS_PIPE_CS,hs_t,m55_shader_vk_result(r));
 #ifdef __ANDROID__
     if(m55_gpu_on() && hs_t) {
-        uint64_t elapsed=SDL_GetTicksNS()-hs_t;
+        uint64_t elapsed=plat_now_ns()-hs_t;
         if(elapsed>=50000000ull)
             LOG("[M55 SLOW COMPUTE] code %llx local %ux%ux%u words %zu bindings %d result %d ns %llu\n",
                 (unsigned long long)cp->code_addr,cp->local[0],cp->local[1],cp->local[2],
