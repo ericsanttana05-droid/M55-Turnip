@@ -1,8 +1,8 @@
-name: Build BOTWRecomp M55 Edition V9.9
+name: Build BOTWRecomp M55 Edition V10.0
 
 on:
   push:
-    branches: [m55-botwrecomp-v9-9]
+    branches: [m55-botwrecomp-v10-0]
   workflow_dispatch:
 
 concurrency:
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/m55-botwrecomp-v9-9'
+    if: github.ref == 'refs/heads/m55-botwrecomp-v10-0'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -78,7 +78,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: BOTWRecomp-M55-V9.9
+          name: BOTWRecomp-M55-V10.0
           path: |
             botw_m55_dist/BOTWRecomp-M55.apk
             botw_m55_dist/SHA256SUMS
@@ -88,10 +88,10 @@ jobs:
       - name: Upload corresponding application source
         uses: actions/upload-artifact@v4
         with:
-          name: BOTWRecomp-M55-V9.9-source
+          name: BOTWRecomp-M55-V10.0-source
           path: |
-            botw_m55_dist/BOTWRecomp-M55-V9.9-source.tar.gz
-            botw_m55_dist/m55-v9.9.patch
+            botw_m55_dist/BOTWRecomp-M55-V10.0-source.tar.gz
+            botw_m55_dist/m55-v10.0.patch
             botw_m55_dist/submodules.txt
             botw_m55_dist/upstream-commit.txt
             build_botw_m55.sh
@@ -117,8 +117,9 @@ jobs:
             tests/m55_v97_immutable.py
             tests/m55_v98_memory_pressure.py
             tests/m55_v99_shader_intelligence.py
+            tests/m55_v100_compute_intelligence.py
             tests/m55_v57_remove_keepalive.py
-            docs/m55-v9.9.md
+            docs/m55-v10.0.md
           if-no-files-found: error
       - name: Publish direct APK and corresponding source
         env:
@@ -126,13 +127,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
-          tag="m55-app-v9.9"
+          tag="m55-app-v10.0"
           assets=(
             "botw_m55_dist/BOTWRecomp-M55.apk"
             "botw_m55_dist/SHA256SUMS"
             "botw_m55_dist/signing-cert.txt"
-            "botw_m55_dist/BOTWRecomp-M55-V9.9-source.tar.gz"
-            "botw_m55_dist/m55-v9.9.patch"
+            "botw_m55_dist/BOTWRecomp-M55-V10.0-source.tar.gz"
+            "botw_m55_dist/m55-v10.0.patch"
             "botw_m55_dist/submodules.txt"
             "botw_m55_dist/upstream-commit.txt"
             "build_botw_m55.sh"
@@ -158,6 +159,7 @@ jobs:
             "tests/m55_v97_immutable.py"
             "tests/m55_v98_memory_pressure.py"
             "tests/m55_v99_shader_intelligence.py"
+            "tests/m55_v100_compute_intelligence.py"
             "tests/m55_v57_remove_keepalive.py"
           )
           for asset in "${assets[@]}"; do test -s "$asset"; done
@@ -171,6 +173,6 @@ jobs:
               fi
             done
           else
-            gh release create "$tag" --target "$GITHUB_SHA" --title "BOTWRecomp M55 Edition V9.9" --notes-file docs/m55-v9.9.md --prerelease --latest=false "${assets[@]}"
+            gh release create "$tag" --target "$GITHUB_SHA" --title "BOTWRecomp M55 Edition V10.0" --notes-file docs/m55-v10.0.md --prerelease --latest=false "${assets[@]}"
           fi
           printf '[Download APK directly](https://github.com/%s/releases/download/%s/BOTWRecomp-M55.apk)\n' "$GH_REPO" "$tag" >> "$GITHUB_STEP_SUMMARY"
