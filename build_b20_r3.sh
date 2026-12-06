@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+RECIPE_SHA=4b796491db77b896852354e5484a0ac839e63adc
+export MESA_COMMIT=c5ef4bdfabf2e1a76d5e41ab8e5d75ddbc121275
+RECIPE="$ROOT/r3_recipe"
+DIST="$ROOT/dist"
+mkdir -p "$DIST"
+test ! -e "$RECIPE"
+git init -q "$RECIPE"
+git -C "$RECIPE" remote add origin https://github.com/StevenMXZ/Adreno-Tools-Drivers.git
+git -C "$RECIPE" fetch --depth=1 origin "$RECIPE_SHA"
+git -C "$RECIPE" checkout --detach FETCH_HEAD
+test "$(git -C "$RECIPE" rev-parse HEAD)" = "$RECIPE_SHA"
+# Keep upstream patch order and SDK36, but select compiler target 35
+# matching the uploaded original R3 ELF. No extra M55 performance patches.
+python3 - "$RECIPE/build_turnip.sh" <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1])
+s=p.read_text()
+old='''    local cver=36
+    [ -f "$NDK/aarch64-linux-android${cver}-clang" ] || cver=35
+    [ -f "$NDK/aarch64-linux-android${cver}-clang" ] || cver=34'''
+assert s.count(old)==1
+s=s.replace(old,'    local cver=35')
+assert s.count('MIN_API=28')==1
+s=s.replace('MIN_API=28','MIN_API=35')
+p.write_text(s)
+PY
+git -C "$RECIPE" diff --check
+git -C "$RECIPE" diff --binary > "$DIST/r3-recipe-adaptation.patch"
+bash -n "$RECIPE/build_turnip.sh"
+bash "$RECIPE/build_turnip.sh"
+WORK="$RECIPE/turnip_workdir"
+MESA="$WORK/mesa"
+test "$(git -C "$MESA" rev-parse HEAD)" = "$MESA_COMMIT"
+# Capture tracked modifications and added source files (not build outputs).
+git -C "$MESA" add -N -- src include meson.build
+git -C "$MESA" diff --binary -- src include meson.build > "$DIST/b20-mesa-source.patch"
+git -C "$MESA" diff --stat > "$DIST/b20-mesa-changes.txt"
+cp "$RECIPE/build_turnip.sh" "$DIST/r3-build-recipe.sh"
+cp "$RECIPE/CREDITS.md" "$DIST/R3-CREDITS.md"
+cp "$MESA/build-android-aarch64/meson-info/intro-buildoptions.json" "$DIST/"
+cp "$MESA/android-aarch64.txt" "$DIST/"
+python3 - "$WORK/install/lib" "$DIST" <<'PY'
+import hashlib,json,struct,sys,zipfile
+from pathlib import Path
+lib,dist=map(Path,sys.argv[1:])
+data=(lib/"libvulkan_freedreno.so").read_bytes()
+assert data[:6]==b"\x7fELF\x02\x01" and struct.unpack_from("<H",data,18)[0]==183
+shoff=struct.unpack_from("<Q",data,40)[0]
+entsize,count=struct.unpack_from("<HH",data,58)
+notes=[]
+for i in range(count):
+    sh=struct.unpack_from("<IIQQQQIIQQ",data,shoff+i*entsize)
+    if sh[1]!=7:continue
+    off,end=sh[4],sh[4]+sh[5]
+    while off+12<=end:
+        namesz,descsz,typ=struct.unpack_from("<III",data,off)
+        off+=12
+        name=data[off:off+namesz].rstrip(b"\0")
+        off+=(namesz+3)&~3
+        desc=data[off:off+descsz]
+        off+=(descsz+3)&~3
+        if name==b"Android" and typ==1:notes.append(desc)
+assert len(notes)==1 and len(notes[0])>=68
+assert struct.unpack_from("<I",notes[0])[0]==35
+assert notes[0][4:68].split(b"\0")[0]==b"r29"
+meta=json.loads((lib/"meta.json").read_text())
+meta.update(name="M55 Turnip B20 R3 Research",packageVersion="20",minApi=35,
+            author="StevenMXZ and Mesa contributors; M55 research rebuild",
+            description="Mesa c5ef4bdfabf2e1a76d5e41ab8e5d75ddbc121275; StevenMXZ v40 recipe 4b796491db77b896852354e5484a0ac839e63adc; compiler API35, platform SDK36; no M55 performance patches")
+p=dist/"M55-Turnip-B20-R3-Research.zip"
+with zipfile.ZipFile(p,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:
+    z.writestr("meta.json",json.dumps(meta,indent=2)+"\n")
+    z.writestr("libvulkan_freedreno.so",data)
+with zipfile.ZipFile(p) as z:
+    assert sorted(z.namelist())==["libvulkan_freedreno.so","meta.json"] and z.testzip() is None
+ref="4d09d8615018c431896d192fff3fdd770356626e4e2273451df8829e6f637864"
+sha=hashlib.sha256(data).hexdigest()
+(dist/"binary-comparison.json").write_text(json.dumps({"reference_r3_library_sha256":ref,"rebuilt_library_sha256":sha,"identical":sha==ref,"compiler_api":35,"platform_sdk":36,"ndk":"r29"},indent=2)+"\n")
+print("PASS: B20 ARM64 API35 NDK r29, ZIP validated; binary identical to uploaded R3:",sha==ref)
+PY
+cp "$ROOT/build_b20_r3.sh" "$DIST/"
+cp "$ROOT/docs/m55-turnip-build20-r3.md" "$DIST/"
+(cd "$DIST" && sha256sum * > SHA256SUMS)
