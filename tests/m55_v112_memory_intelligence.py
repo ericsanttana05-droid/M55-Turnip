@@ -52,24 +52,20 @@ local("    M55FinePlan plan = m55_fine_plan(dst, src, initialized, mode);",
       "    M55FinePlan plan = m55_full_copy ? (M55FinePlan){0} : m55_fine_plan(dst, src, initialized, mode);")
 local("    unsigned n = m55_fine_apply(dst, src, plan);",
       "    unsigned n = m55_full_copy ? m55_full_update(dst,src) : m55_fine_apply(dst, src, plan);")
-# Same timing boundaries for both: start before update selection, end
-# immediately after applying the update. Not whole pool or guest_copy.
+# Use distinct samples (ordinal 64 mod 128) from the adaptive profiler
+# (ordinal 0 mod 128). The matched timer ends before policy accounting.
 local("    uint64_t t0 = sample ? SDL_GetTicksNS() : 0;",
-      "    uint64_t t0 = sample ? SDL_GetTicksNS() : 0;")
+      """    bool m55_mi_sample=m55_memory_compare && ((m55_fine_sample_seq-1u)&127u)==64u;
+    uint64_t m55_mi_start=m55_mi_sample ? SDL_GetTicksNS() : 0;
+    uint64_t t0 = sample ? SDL_GetTicksNS() : 0;""")
 local("    atomic_fetch_add_explicit(&m55_adaptive_calls[mode], 1, memory_order_relaxed);\n    atomic_fetch_add_explicit(&m55_adaptive_bytes[mode], n, memory_order_relaxed);",
-      """    uint64_t m55_mi_end=(sample && m55_memory_compare) ? SDL_GetTicksNS() : 0;
+      """    uint64_t m55_mi_end=m55_mi_sample ? SDL_GetTicksNS() : 0;
     if(!m55_full_copy) {
         atomic_fetch_add_explicit(&m55_adaptive_calls[mode], 1, memory_order_relaxed);
         atomic_fetch_add_explicit(&m55_adaptive_bytes[mode], n, memory_order_relaxed);
     }""")
 local("        if (initialized) {\n            atomic_fetch_add_explicit(&m55_adaptive_samples[mode], 1, memory_order_relaxed);",
       "        if (initialized && !m55_full_copy) {\n            atomic_fetch_add_explicit(&m55_adaptive_samples[mode], 1, memory_order_relaxed);")
-# Preserve existing adaptive policy timings for DIAG17: avoid adding
-# counter writes before t2; reuse t2 instead of an extra timer.
-local("    uint64_t m55_mi_end=(sample && m55_memory_compare) ? SDL_GetTicksNS() : 0;\n",
-      "    uint64_t m55_mi_end=0;\n")
-local("        uint64_t t2 = SDL_GetTicksNS();",
-      "        uint64_t t2 = SDL_GetTicksNS();\n        m55_mi_end=t2;")
 local("        atomic_fetch_add_explicit(&m55_fine_compare_ns, t1-t0, memory_order_relaxed);\n        atomic_fetch_add_explicit(&m55_fine_copy_ns, t2-t1, memory_order_relaxed);",
       "        atomic_fetch_add_explicit(&m55_fine_compare_ns, m55_full_copy ? 0 : t1-t0, memory_order_relaxed);\n        atomic_fetch_add_explicit(&m55_fine_copy_ns, m55_full_copy ? t2-t0 : t2-t1, memory_order_relaxed);")
 local("    atomic_fetch_add_explicit(&m55_pool_compared, plan.budget, memory_order_relaxed);",
@@ -77,17 +73,17 @@ local("    atomic_fetch_add_explicit(&m55_pool_compared, plan.budget, memory_ord
         atomic_fetch_add_explicit(&m55_mi_calls,1,memory_order_relaxed);
         atomic_fetch_add_explicit(&m55_mi_bytes,n,memory_order_relaxed);
         if(initialized) atomic_fetch_add_explicit(&m55_mi_initialized,1,memory_order_relaxed);
-        if(sample && m55_mi_end>=t0) {
+        if(m55_mi_sample && m55_mi_end>=m55_mi_start) {
             atomic_fetch_add_explicit(&m55_mi_samples,1,memory_order_relaxed);
-            atomic_fetch_add_explicit(&m55_mi_ns,m55_mi_end-t0,memory_order_relaxed);
+            atomic_fetch_add_explicit(&m55_mi_ns,m55_mi_end-m55_mi_start,memory_order_relaxed);
             if(initialized) {
                 atomic_fetch_add_explicit(&m55_mi_initialized_samples,1,memory_order_relaxed);
-                atomic_fetch_add_explicit(&m55_mi_initialized_ns,m55_mi_end-t0,memory_order_relaxed);
+                atomic_fetch_add_explicit(&m55_mi_initialized_ns,m55_mi_end-m55_mi_start,memory_order_relaxed);
             }
         }
     }
     atomic_fetch_add_explicit(&m55_pool_compared, plan.budget, memory_order_relaxed);""")
-# Existing fine timing includes a small amount of policy/counter overhead.
+# Matched timing excludes existing adaptive probes and policy counter writes.
 # Slot publication and actual byte accounting stay exactly the same.
 s=s[:a]+part+s[b:]
 replace("    if (!m55_pool_enabled) return;\n    uint64_t sh_try=",
