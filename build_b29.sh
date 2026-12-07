@@ -22,12 +22,29 @@ curl --fail --location --retry 3 --output "$ROOT/v39-reference.zip" \
   https://github.com/StevenMXZ/Adreno-Tools-Drivers/releases/download/v39/Turnip_Gen8_V39.zip
 echo "572e415c11b636ea2a4c4968c60a9b24e459302549c8ea38e814dbd07e40654d  $ROOT/v39-reference.zip" | sha256sum -c -
 unzip -tq "$ROOT/v39-reference.zip"
-# The control uses the date-matched candidate recipe unmodified.
+# Both legs repair the stale recipe path; no compatibility patch is skipped.
 # The tuned leg changes only the cross compiler tune and optimization.
 python3 - "$RECIPE/build_turnip.sh" <<'PY'
 from pathlib import Path
 import sys, os
 p=Path(sys.argv[1]); s=p.read_text()
+# The pinned recipe references an obsolete directory name. All six files
+# exist in patchsv3 in the same pinned Git tree. Verify before editing.
+old='local dd="$REPO_ROOT/patches/Compatibility"'
+new='local dd="$REPO_ROOT/patches/patchsv3"'
+assert s.count(old)==1
+for rel in (
+    "scripts/a8xx_gpu_ids.py",
+    "scripts/apply_a8xx_cat4_rpt.py",
+    "scripts/process_heap_usage.py",
+    "lrz/0001-tu-a8xx-lrz-reset-cntl-after-flush.patch",
+    "nir/0001-nir-lower-explicit-io-keep-32bit-offset-wrap.patch",
+    "fdl/0001-fdl-a8xx-buffer-num-elements.patch",
+):
+    assert (p.parent/"patches/patchsv3"/rel).is_file(), rel
+s=s.replace(old,new,1)
+p.write_text(s)
+print("PASS: B29 recipe path repaired; all six compatibility files present")
 if os.environ["M55_PROFILE"]=="v39-a710-o2":
     anchor="endian = 'little'\nEOF"
     assert s.count(anchor)==2
