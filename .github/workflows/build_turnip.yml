@@ -1,8 +1,8 @@
-name: M55 Turnip B25 Compute Dedup
+name: M55 Turnip B26 IR3 Scheduling
 
 on:
   push:
-    branches: [m55-performance-build25-compute-dedup]
+    branches: [m55-performance-build26-ir3-scheduling]
   workflow_dispatch:
 
 permissions:
@@ -10,13 +10,13 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/m55-performance-build25-compute-dedup'
+    if: github.ref == 'refs/heads/m55-performance-build26-ir3-scheduling'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        profile: [gmem12-dedup]
+        profile: [sy6, sy10]
     env:
       M55_PROFILE: ${{ matrix.profile }}
     steps:
@@ -29,21 +29,21 @@ jobs:
           sudo apt-get install -y g++ ninja-build unzip flex bison git perl python3-pip glslang-tools curl zip
           pip3 install --break-system-packages meson mako
       - name: Verify shell syntax
-        run: bash -n build_b25.sh
+        run: bash -n build_b26.sh
       - name: Build pinned R3 with host optimization and verify
-        run: bash build_b25.sh
+        run: bash build_b26.sh
       - uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
-          name: M55-Turnip-B25-${{ matrix.profile }}
+          name: M55-Turnip-B26-${{ matrix.profile }}
           path: dist/
           if-no-files-found: error
       - name: Publish standalone experimental driver
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          unzip -tq "dist/M55-Turnip-B25-${M55_PROFILE}.zip"
+          unzip -tq "dist/M55-Turnip-B26-${M55_PROFILE}.zip"
           (cd dist && sha256sum -c SHA256SUMS)
-          tag="m55-turnip-b25-${M55_PROFILE}"
-          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B25 ${M55_PROFILE}" --notes-file docs/m55-turnip-build25.md
-          printf '[Download driver ZIP](https://github.com/%s/releases/download/%s/M55-Turnip-B25-%s.zip)\n' "$GITHUB_REPOSITORY" "$tag" "$M55_PROFILE" >> "$GITHUB_STEP_SUMMARY"
+          tag="m55-turnip-b26-${M55_PROFILE}"
+          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B26 ${M55_PROFILE}" --notes-file docs/m55-turnip-build26.md
+          printf '[Download driver ZIP](https://github.com/%s/releases/download/%s/M55-Turnip-B26-%s.zip)\n' "$GITHUB_REPOSITORY" "$tag" "$M55_PROFILE" >> "$GITHUB_STEP_SUMMARY"
