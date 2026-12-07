@@ -58,15 +58,16 @@ python3 "$ROOT/tests/m55_v113_strategy_cooldown.py" "$SRC"
 python3 "$ROOT/tests/m55_v114_memory_fusion.py" "$SRC"
 python3 "$ROOT/tests/m55_v115_pass_intelligence.py" "$SRC"
 python3 "$ROOT/tests/m55_v116_pass_lifecycle.py" "$SRC"
+python3 "$ROOT/tests/m55_v117_submission_fusion.py" "$SRC"
 python3 "$ROOT/tests/m55_v57_remove_keepalive.py" "$SRC"
 git diff --check
-git diff > "$DIST/m55-v11.6.patch"
-test -s "$DIST/m55-v11.6.patch"
+git diff > "$DIST/m55-v11.7.patch"
+test -s "$DIST/m55-v11.7.patch"
 git submodule status --recursive > "$DIST/submodules.txt"
 printf '%s\n' "$UPSTREAM" > "$DIST/upstream-commit.txt"
 # Preserve upstream source and licenses, including LSFG and submodules.
 # No game assets, user data, or proprietary Lossless.dll are fetched.
-tar --exclude-vcs -czf "$DIST/BOTWRecomp-M55-V11.6-source.tar.gz" -C "$SRC" .
+tar --exclude-vcs -czf "$DIST/BOTWRecomp-M55-V11.7-source.tar.gz" -C "$SRC" .
 bash android/deps/build_deps.sh
 bash android/deps/build_ffmpeg.sh
 bash android/deps/build_gen_deps.sh
@@ -94,7 +95,7 @@ BT="$ANDROID_HOME/build-tools/36.0.0"
 "$BT/aapt" dump xmltree "$DIST/BOTWRecomp-M55.apk" AndroidManifest.xml > "$DIST/apk-manifest.txt"
 ! grep -Eq "GameKeepAlive|FOREGROUND_SERVICE_SPECIAL_USE" "$DIST/apk-manifest.txt"
 grep -Fq "BuildService" "$DIST/apk-manifest.txt"
-grep -F "package: name='com.botwrecomp.android.m55.v2' versionCode='121'" "$DIST/apk-badging.txt"
+grep -F "package: name='com.botwrecomp.android.m55.v2' versionCode='122'" "$DIST/apk-badging.txt"
 python3 - "$DIST/BOTWRecomp-M55.apk" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
