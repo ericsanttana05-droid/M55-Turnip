@@ -45,5 +45,5 @@ jobs:
           unzip -tq "dist/M55-Turnip-B23-${M55_PROFILE}.zip"
           (cd dist && sha256sum -c SHA256SUMS)
           tag="m55-turnip-b23-${M55_PROFILE}"
-          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B23 ${M55_PROFILE}" --notes-file docs/m55-turnip-build22-o2.md
+          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B23 ${M55_PROFILE}" --notes-file docs/m55-turnip-build23.md
           printf '[Download driver ZIP](https://github.com/%s/releases/download/%s/M55-Turnip-B23-%s.zip)\n' "$GITHUB_REPOSITORY" "$tag" "$M55_PROFILE" >> "$GITHUB_STEP_SUMMARY"
