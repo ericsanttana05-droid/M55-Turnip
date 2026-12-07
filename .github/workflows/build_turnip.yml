@@ -1,8 +1,8 @@
-name: M55 Turnip B33 Memory Decision Margin
+name: M55 Turnip B34 Shared Pipeline Cache
 
 on:
   push:
-    branches: [m55-performance-build33-margin-memory]
+    branches: [m55-performance-build34-shared-cache]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/m55-performance-build33-margin-memory'
+    if: github.ref == 'refs/heads/m55-performance-build34-shared-cache'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -29,21 +29,46 @@ jobs:
           sudo apt-get install -y g++ ninja-build unzip flex bison git perl python3-pip glslang-tools curl zip
           pip3 install --break-system-packages meson mako
       - name: Verify shell syntax
-        run: bash -n build_b33.sh
+        run: bash -n build_b34.sh
       - name: Build pinned R3 with host optimization and verify
-        run: bash build_b33.sh
+        run: bash build_b34.sh
       - uses: actions/upload-artifact@v4
-        continue-on-error: true
         with:
-          name: M55-Turnip-B33-${{ matrix.profile }}
+          name: M55-Turnip-B34-${{ matrix.profile }}
           path: dist/
           if-no-files-found: error
-      - name: Publish standalone experimental driver
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: bundles
+          pattern: M55-Turnip-B34-*
+      - name: Require identical cache family across both profiles
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          profiles=("ccu25-control","ccu-margin")
+          manifests=[json.loads((Path("bundles")/("M55-Turnip-B34-"+p)/"m55-cache-family.json").read_text()) for p in profiles]
+          assert manifests[0]==manifests[1], "Cache families differ; refusing publication"
+          assert len(manifests[0]["cache_build_id"])==64
+          print("PASS: both profiles share verified cache build identity",manifests[0]["cache_build_id"])
+          PY
+      - name: Publish validated pair
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          unzip -tq "dist/M55-Turnip-B33-${M55_PROFILE}.zip"
-          (cd dist && sha256sum -c SHA256SUMS)
-          tag="m55-turnip-b33-${M55_PROFILE}"
-          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B33 ${M55_PROFILE}" --notes-file docs/m55-turnip-build33.md
-          printf '[Download driver ZIP](https://github.com/%s/releases/download/%s/M55-Turnip-B33-%s.zip)\n' "$GITHUB_REPOSITORY" "$tag" "$M55_PROFILE" >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          for profile in ccu25-control ccu-margin; do
+            dir="bundles/M55-Turnip-B34-$profile"
+            unzip -tq "$dir/M55-Turnip-B34-$profile.zip"
+            (cd "$dir" && sha256sum -c SHA256SUMS)
+          done
+          for profile in ccu25-control ccu-margin; do
+            dir="bundles/M55-Turnip-B34-$profile"
+            tag="m55-turnip-b34-$profile"
+            gh release create "$tag" "$dir"/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B34 $profile" --notes-file "$dir/m55-turnip-build34.md"
+            printf '[Download driver ZIP](https://github.com/%s/releases/download/%s/M55-Turnip-B34-%s.zip)\n' "$GITHUB_REPOSITORY" "$tag" "$profile" >> "$GITHUB_STEP_SUMMARY"
+          done
