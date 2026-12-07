@@ -2,7 +2,7 @@ name: M55 Turnip B31 B28 Bandwidth Sensitivity
 
 on:
   push:
-    branches: [m55-performance-build31-b31-bandwidth]
+    branches: [m55-performance-build31-b28-bandwidth]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/m55-performance-build31-b31-bandwidth'
+    if: github.ref == 'refs/heads/m55-performance-build31-b28-bandwidth'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
