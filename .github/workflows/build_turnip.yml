@@ -1,8 +1,8 @@
-name: M55 Turnip B22 Host Efficiency
+name: M55 Turnip B22 A710 O2
 
 on:
   push:
-    branches: [m55-performance-build22-host-efficiency]
+    branches: [m55-performance-build22-o2]
   workflow_dispatch:
 
 permissions:
@@ -10,13 +10,13 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/m55-performance-build22-host-efficiency'
+    if: github.ref == 'refs/heads/m55-performance-build22-o2'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        profile: [a710, a710-thinlto]
+        profile: [a710-o2]
     env:
       M55_PROFILE: ${{ matrix.profile }}
     steps:
@@ -45,5 +45,5 @@ jobs:
           unzip -tq "dist/M55-Turnip-B22-${M55_PROFILE}.zip"
           (cd dist && sha256sum -c SHA256SUMS)
           tag="m55-turnip-b22-${M55_PROFILE}"
-          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B22 ${M55_PROFILE}" --notes-file docs/m55-turnip-build22.md
+          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B22 ${M55_PROFILE}" --notes-file docs/m55-turnip-build22-o2.md
           printf '[Download driver ZIP](https://github.com/%s/releases/download/%s/M55-Turnip-B22-%s.zip)\n' "$GITHUB_REPOSITORY" "$tag" "$M55_PROFILE" >> "$GITHUB_STEP_SUMMARY"

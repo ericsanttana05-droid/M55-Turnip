@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-: "${M55_PROFILE:?Select a710 or a710-thinlto}"
-case "$M55_PROFILE" in a710|a710-thinlto) ;; *) exit 2 ;; esac
+: "${M55_PROFILE:?Select a710-o2}"
+case "$M55_PROFILE" in a710-o2) ;; *) exit 2 ;; esac
 export M55_PROFILE
 RECIPE_SHA=4b796491db77b896852354e5484a0ac839e63adc
 export MESA_COMMIT=c5ef4bdfabf2e1a76d5e41ab8e5d75ddbc121275
@@ -37,11 +37,10 @@ assert s.count(anchor)==2
 s=s.replace(anchor, "endian = 'little'\n\n[built-in options]\nc_args = ['-mtune=cortex-a710']\ncpp_args = ['-mtune=cortex-a710']\nEOF",1)
 anchor="        -Dbuildtype=release "
 assert s.count(anchor)==1
-lto="true" if profile=="a710-thinlto" else "false"
-extra="        -Db_lto="+lto+" \\\n"
-if lto=="true":
-    extra+="        -Db_lto_mode=thin \\\n"
-s=s.replace(anchor, extra+anchor,1)
+extra="        -Db_lto=false \\\n        -Doptimization=2 \\\n        -Db_ndebug=true \\\n"
+line=anchor+"\\\n"
+assert s.count(line)==1
+s=s.replace(line, line+extra,1)
 p.write_text(s)
 PY
 git -C "$RECIPE" diff --check
@@ -71,13 +70,14 @@ for x in target:
     c=x.get("command"," ".join(x.get("arguments",[])))
     assert "-mtune=cortex-a710" in c, x["file"]
     assert "-ffast-math" not in c, x["file"]
-    if os.environ["M55_PROFILE"]=="a710-thinlto":
-        assert "-flto=thin" in c, x["file"]
-    else:
-        assert "-flto" not in c, x["file"]
+    assert "-flto" not in c, x["file"]
+    import re
+    flags=re.findall(r"(?<!\S)-O(?:[0-3sgz]|fast)(?!\S)",c)
+    assert flags and flags[-1]=="-O2", (x["file"],flags)
 options={x["name"]:x["value"] for x in json.loads((build/"meson-info/intro-buildoptions.json").read_text())}
-assert options["b_lto"]==(os.environ["M55_PROFILE"]=="a710-thinlto")
-if options["b_lto"]: assert options["b_lto_mode"]=="thin"
+assert options["b_lto"] is False
+assert str(options["optimization"])=="2"
+assert options["b_ndebug"]=="true"
 (dist/"m55-compiler-audit.json").write_text(json.dumps({"profile":os.environ["M55_PROFILE"],"freedreno_target_commands":len(target),"sample":target[0],"b_lto":options["b_lto"],"b_lto_mode":options.get("b_lto_mode"),"optimization":options.get("optimization")},indent=2)+"\n")
 PY
 python3 - "$WORK/install/lib" "$DIST" <<'PY'
@@ -121,5 +121,5 @@ sha=hashlib.sha256(data).hexdigest()
 print("PASS: B22 ARM64 API35 NDK r29, ZIP validated; binary identical to uploaded R3:",sha==ref)
 PY
 cp "$ROOT/build_b22.sh" "$DIST/"
-cp "$ROOT/docs/m55-turnip-build22.md" "$DIST/"
+cp "$ROOT/docs/m55-turnip-build22-o2.md" "$DIST/"
 (cd "$DIST" && sha256sum * > SHA256SUMS)
