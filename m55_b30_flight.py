@@ -214,7 +214,7 @@ edit("      shader = tu_pipeline_cache_insert(cache, shader);\n   }\n\n   pipeli
    m55_flight.release();
 
    pipeline_feedback.duration""")
-edit("fail:\n   if (shader)".replace("\n", "\\n"), "")
+edit("fail:\n   if (shader)", "fail:\n   m55_flight.release();\n   if (shader)")
 s=s[:a]+part+s[b:]
 delta="".join(difflib.unified_diff(old.splitlines(True),s.splitlines(True),
                                   fromfile="a/"+rel,tofile="b/"+rel))
