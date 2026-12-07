@@ -189,7 +189,16 @@ local("    if (!vk_begin_rendering(cb, &ri, pass_color, pass_depth != VK_FORMAT_
         m55_pi_commit(pi,false,&ri,pass_dup_null);
         return;
     }""")
-local("    stat_passes++;\n}","    stat_passes++;\n    m55_pi_step(pi,PI_POST);\n    m55_pi_commit(pi,true,&ri,pass_dup_null);\n}")
+# Earlier diagnostics can add accounting after stat_passes. Insert at
+# the verified end of this function, after all existing accounting.
+if not part.endswith("\n}\n"):
+    raise RuntimeError("V11.5 missing begin_pass closing boundary")
+if part.count("    in_pass = true;")!=1 or part.count("    pass_written = cleared_at_load;")!=1:
+    raise RuntimeError("V11.5 missing successful pass publication")
+tail=part[part.index("    in_pass = true;"):]
+if re.search(r'\breturn\b',tail):
+    raise RuntimeError("V11.5 unexpected exit after pass publication")
+part=part[:-3]+"\n    m55_pi_step(pi,PI_POST);\n    m55_pi_commit(pi,true,&ri,pass_dup_null);\n}\n"
 s=s[:a]+part+s[b:]
 replace("[M55 V11.4] session diag","[M55 V11.5] session diag")
 # Keep the exact pass hazards, attachment rules and previous memory policies.
