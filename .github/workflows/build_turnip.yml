@@ -1,8 +1,8 @@
-name: M55 Turnip B31 B28 Bandwidth Sensitivity
+name: M55 Turnip B32 Adaptive Memory
 
 on:
   push:
-    branches: [m55-performance-build31-b28-bandwidth]
+    branches: [m55-performance-build32-adaptive-memory]
   workflow_dispatch:
 
 permissions:
@@ -10,13 +10,13 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/m55-performance-build31-b28-bandwidth'
+    if: github.ref == 'refs/heads/m55-performance-build32-adaptive-memory'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        profile: [ccu75-observe, ccu50]
+        profile: [ccu50-control, ccu25, ccu-adaptive]
     env:
       M55_PROFILE: ${{ matrix.profile }}
     steps:
@@ -29,21 +29,21 @@ jobs:
           sudo apt-get install -y g++ ninja-build unzip flex bison git perl python3-pip glslang-tools curl zip
           pip3 install --break-system-packages meson mako
       - name: Verify shell syntax
-        run: bash -n build_b31.sh
+        run: bash -n build_b32.sh
       - name: Build pinned R3 with host optimization and verify
-        run: bash build_b31.sh
+        run: bash build_b32.sh
       - uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
-          name: M55-Turnip-B31-${{ matrix.profile }}
+          name: M55-Turnip-B32-${{ matrix.profile }}
           path: dist/
           if-no-files-found: error
       - name: Publish standalone experimental driver
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          unzip -tq "dist/M55-Turnip-B31-${M55_PROFILE}.zip"
+          unzip -tq "dist/M55-Turnip-B32-${M55_PROFILE}.zip"
           (cd dist && sha256sum -c SHA256SUMS)
-          tag="m55-turnip-b31-${M55_PROFILE}"
-          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B31 ${M55_PROFILE}" --notes-file docs/m55-turnip-build31.md
-          printf '[Download driver ZIP](https://github.com/%s/releases/download/%s/M55-Turnip-B31-%s.zip)\n' "$GITHUB_REPOSITORY" "$tag" "$M55_PROFILE" >> "$GITHUB_STEP_SUMMARY"
+          tag="m55-turnip-b32-${M55_PROFILE}"
+          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B32 ${M55_PROFILE}" --notes-file docs/m55-turnip-build32.md
+          printf '[Download driver ZIP](https://github.com/%s/releases/download/%s/M55-Turnip-B32-%s.zip)\n' "$GITHUB_REPOSITORY" "$tag" "$M55_PROFILE" >> "$GITHUB_STEP_SUMMARY"
