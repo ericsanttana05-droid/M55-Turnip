@@ -98,7 +98,7 @@ for anchor in (
     'if (bit && !(written & bit))',
     'if (!nosnap && si >= 0 && snap_ok[si] && existing)',
     'snapshots_invalidate_for(t, uploaded_sync ? "cpu-upload" : "unowned");',
-    'if (in_pass && !st.rt_dirty && (pass_written & bit)) st.rt_dirty = true, stat_inplace_breaks++, prof_dirty[0]++;',
+    'if (in_pass && !st.rt_dirty && (pass_written & bit)) st.rt_dirty = true, stat_inplace_breaks++, (prof_dirty[0]++, m55_lc_dirty(0));',
     'm55_pool_refresh',
     'if(elapsed>m55_sched_deadline(m55_sub_slots,base,depth)) return false;'
 ):
