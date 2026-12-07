@@ -1,0 +1,15 @@
+duration_ms: 20000
+buffers { size_kb: 32768 fill_policy: RING_BUFFER }
+data_sources { config { name: "linux.ftrace" ftrace_config {
+  ftrace_events: "sched/sched_switch"
+  ftrace_events: "sched/sched_waking"
+  ftrace_events: "power/cpu_frequency"
+  ftrace_events: "power/cpu_idle"
+  ftrace_events: "power/gpu_frequency"
+  atrace_categories: "gfx"
+  atrace_categories: "power"
+  atrace_apps: "com.botwrecomp.android.m55.v2"
+} } }
+data_sources { config { name: "linux.process_stats" process_stats_config { scan_all_processes_on_start: true } } }
+data_sources { config { name: "linux.sys_stats" sys_stats_config { cpufreq_period_ms: 500 } } }
+data_sources { config { name: "android.surfaceflinger.frametimeline" } }
