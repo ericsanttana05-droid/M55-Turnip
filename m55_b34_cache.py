@@ -92,7 +92,7 @@ def output(args):
 # against accidental reuse across toolchain changes. No absolute paths.
 clang=output([str(ndk/"clang"),"--version"])
 clang="\n".join(x for x in clang.splitlines() if not x.startswith("InstalledDir:"))
-ndk_props=ndk.parents[3]/"source.properties"
+ndk_props=ndk.parents[4]/"source.properties"
 assert ndk_props.is_file(),str(ndk_props)
 manifest={
     "schema":"m55-fd644-cache-family-v1",
