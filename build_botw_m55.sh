@@ -20,54 +20,47 @@ git -C "$SRC" checkout --detach FETCH_HEAD
 test "$(git -C "$SRC" rev-parse HEAD)" = "$UPSTREAM"
 git -C "$SRC" submodule update --init --recursive
 cd "$SRC"
-python3 "$ROOT/tests/m55_v83_upstream.py" "$SRC"
-python3 "$ROOT/tests/m55_v72_transfer.py" "$SRC"
-python3 "$ROOT/tests/m55_v73_descriptor.py" "$SRC"
-python3 "$ROOT/tests/m55_v77_profile.py" "$SRC"
-python3 "$ROOT/tests/m55_v77_adpf.py" "$SRC"
-python3 "$ROOT/tests/m55_v80_vma.py" "$SRC"
-python3 "$ROOT/tests/m55_v81_guest_trace.py" "$SRC"
-python3 "$ROOT/tests/m55_v82_ubo.py" "$SRC"
-python3 "$ROOT/tests/m55_v83_write_trace.py" "$SRC"
-python3 "$ROOT/tests/m55_v84_ubo_pool.py" "$SRC"
-python3 "$ROOT/tests/m55_v85_address_cache.py" "$SRC"
-python3 "$ROOT/tests/m55_v90_horizon_memory.py" "$SRC"
-python3 "$ROOT/tests/m55_v91_horizon_sync.py" "$SRC"
-python3 "$ROOT/tests/m55_v92_adaptive.py" "$SRC"
-python3 "$ROOT/tests/m55_v93_render_sync.py" "$SRC"
-python3 "$ROOT/tests/m55_v94_command_ring.py" "$SRC"
-python3 "$ROOT/tests/m55_v95_adaptive_submission.py" "$SRC"
-python3 "$ROOT/tests/m55_v96_unified.py" "$SRC"
-python3 "$ROOT/tests/m55_v97_immutable.py" "$SRC"
-python3 "$ROOT/tests/m55_v98_memory_pressure.py" "$SRC"
-python3 "$ROOT/tests/m55_v99_shader_intelligence.py" "$SRC"
-python3 "$ROOT/tests/m55_v100_compute_intelligence.py" "$SRC"
-python3 "$ROOT/tests/m55_v101_gpu_intelligence.py" "$SRC"
-python3 "$ROOT/tests/m55_v102_timestamp_intelligence.py" "$SRC"
-python3 "$ROOT/tests/m55_v103_clock_recovery.py" "$SRC"
-python3 "$ROOT/tests/m55_v104_adaptive_intelligence.py" "$SRC"
-python3 "$ROOT/tests/m55_v105_workload_intelligence.py" "$SRC"
-python3 "$ROOT/tests/m55_v106_command_intelligence.py" "$SRC"
-python3 "$ROOT/tests/m55_v107_descriptor_fast_path.py" "$SRC"
-python3 "$ROOT/tests/m55_v108_dynamic_offset.py" "$SRC"
-python3 "$ROOT/tests/m55_v109_offset_intelligence.py" "$SRC"
-python3 "$ROOT/tests/m55_v110_draw_intelligence.py" "$SRC"
-python3 "$ROOT/tests/m55_v111_resource_intelligence.py" "$SRC"
-python3 "$ROOT/tests/m55_v112_memory_intelligence.py" "$SRC"
-python3 "$ROOT/tests/m55_v113_strategy_cooldown.py" "$SRC"
-python3 "$ROOT/tests/m55_v114_memory_fusion.py" "$SRC"
-python3 "$ROOT/tests/m55_v115_pass_intelligence.py" "$SRC"
-python3 "$ROOT/tests/m55_v116_pass_lifecycle.py" "$SRC"
-python3 "$ROOT/tests/m55_v117_submission_fusion.py" "$SRC"
-python3 "$ROOT/tests/m55_v57_remove_keepalive.py" "$SRC"
+python3 - "$SRC" <<'PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+edits = {
+    "android/botwrecompandroid/app/build.gradle.kts": [
+        ('applicationId = "com.botwrecomp.android"', 'applicationId = "com.botwrecomp.android.m55.v2"', 1),
+        ('versionName = "0.6.4-beta"', 'versionName = "0.6.4-beta-m55-v11.8"', 1),
+        ('versionCode = 62', 'versionCode = 123', 1),
+    ],
+    "android/botwrecompandroid/app/src/main/AndroidManifest.xml": [
+        ('android:label="BOTWRecompAndroid"', 'android:label="BOTWRecomp M55"', 1),
+    ],
+    "android/botwrecompandroid/app/src/main/res/xml/shortcuts.xml": [
+        ('android:targetPackage="com.botwrecomp.android"', 'android:targetPackage="com.botwrecomp.android.m55.v2"', 3),
+    ],
+    "android/botwrecompandroid/settings.gradle.kts": [
+        ('mavenCentral()', 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }', 2),
+    ],
+}
+for name, pairs in edits.items():
+    p = root / name
+    s = p.read_text()
+    for old, new, count in pairs:
+        assert s.count(old) == count, (name, old)
+        s = s.replace(old, new)
+    p.write_text(s)
+import subprocess
+changed = set(subprocess.check_output(["git", "-C", str(root), "diff", "--name-only"], text=True).splitlines())
+assert changed == set(edits), changed
+print("PASS: upstream runtime and compiler flags untouched; packaging-only changes")
+PY
+git diff --exit-code -- runtime android/botwrecompandroid/app/src/main/cpp
 git diff --check
-git diff > "$DIST/m55-v11.7.patch"
-test -s "$DIST/m55-v11.7.patch"
+git diff > "$DIST/m55-v11.8.patch"
+test -s "$DIST/m55-v11.8.patch"
 git submodule status --recursive > "$DIST/submodules.txt"
 printf '%s\n' "$UPSTREAM" > "$DIST/upstream-commit.txt"
 # Preserve upstream source and licenses, including LSFG and submodules.
 # No game assets, user data, or proprietary Lossless.dll are fetched.
-tar --exclude-vcs -czf "$DIST/BOTWRecomp-M55-V11.7-source.tar.gz" -C "$SRC" .
+tar --exclude-vcs -czf "$DIST/BOTWRecomp-M55-V11.8-source.tar.gz" -C "$SRC" .
 bash android/deps/build_deps.sh
 bash android/deps/build_ffmpeg.sh
 bash android/deps/build_gen_deps.sh
@@ -93,9 +86,8 @@ BT="$ANDROID_HOME/build-tools/36.0.0"
 "$BT/apksigner" verify --verbose "$DIST/BOTWRecomp-M55.apk"
 "$BT/aapt" dump badging "$DIST/BOTWRecomp-M55.apk" | tee "$DIST/apk-badging.txt"
 "$BT/aapt" dump xmltree "$DIST/BOTWRecomp-M55.apk" AndroidManifest.xml > "$DIST/apk-manifest.txt"
-! grep -Eq "GameKeepAlive|FOREGROUND_SERVICE_SPECIAL_USE" "$DIST/apk-manifest.txt"
 grep -Fq "BuildService" "$DIST/apk-manifest.txt"
-grep -F "package: name='com.botwrecomp.android.m55.v2' versionCode='122'" "$DIST/apk-badging.txt"
+grep -F "package: name='com.botwrecomp.android.m55.v2' versionCode='123'" "$DIST/apk-badging.txt"
 python3 - "$DIST/BOTWRecomp-M55.apk" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
