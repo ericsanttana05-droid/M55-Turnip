@@ -82,7 +82,7 @@ static void m55_lc_report(void) {
 }
 #endif
 """
-replace("static uint64_t prof_dsw, prof_cbuf, prof_set_hits, prof_set_miss;",helper+"\nstatic uint64_t prof_dsw, prof_cbuf, prof_set_hits, prof_set_miss;")
+replace("// Exactly one opening attempt in each block of 16; rotating position.",helper+"\n// Exactly one opening attempt in each block of 16; rotating position.")
 # Count the original dirty conditions, not a newly inferred causal chain.
 # The original increment, condition and assignment remain unchanged.
 for i in range(4):
@@ -146,7 +146,7 @@ def local(old,new):
     part=part.replace(old,new,1)
 local("    Sub *s = sub();",
       """    bool lc_sample=m55_lc_cmd_scope;
-    m55_lc_cmd_scope=false;
+    if(lc_sample) m55_lc_cmd_scope=false;
     bool lc_recycle=lc_sample && subs[cur_sub].seq!=submit_seq+1;
     uint64_t lc_start=lc_sample ? SDL_GetTicksNS() : 0;
     Sub *s = sub();
@@ -168,9 +168,10 @@ local("    return s->main;",
 s=s[:a]+part+s[b:]
 replace("    st.rt_dirty = false;\n    VkCommandBuffer cb = vk_cmd();\n    m55_pi_step(pi,PI_CMD);",
         """    st.rt_dirty = false;
-    m55_lc_cmd_scope=pi && m55_lc_on();
+    bool lc_scope=pi && m55_lc_on();
+    if(lc_scope) m55_lc_cmd_scope=true;
     VkCommandBuffer cb = vk_cmd();
-    m55_lc_cmd_scope=false;
+    if(lc_scope) m55_lc_cmd_scope=false;
     m55_pi_step(pi,PI_CMD);""")
 replace("[M55 V11.5] session diag","[M55 V11.6] session diag")
 for x in ("if (in_pass && !st.rt_dirty) return;",
