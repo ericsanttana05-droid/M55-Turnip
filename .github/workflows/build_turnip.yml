@@ -1,13 +1,13 @@
-name: M55 Turnip B36 RP Lookup
+name: M55 Turnip B37 GPU Timing
 on:
   push:
-    branches: [m55-performance-build36-rp-lookup]
+    branches: [m55-performance-build37-gpu-timing]
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   build:
-    if: github.ref == 'refs/heads/m55-performance-build36-rp-lookup'
+    if: github.ref == 'refs/heads/m55-performance-build37-gpu-timing'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -19,19 +19,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y g++ ninja-build unzip flex bison git perl python3-pip glslang-tools curl zip
           pip3 install --break-system-packages meson mako
-      - name: Build audited B36 on exact B34 family
+      - name: Build audited B37 on exact B34 family
         run: |
-          bash -n build_b36.sh
-          bash build_b36.sh
+          bash -n build_b37.sh
+          bash build_b37.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: M55-Turnip-B36-rp-lookup
+          name: M55-Turnip-B37-gpu-timing
           path: dist/
           if-no-files-found: error
       - name: Publish verified experimental driver
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          unzip -tq dist/M55-Turnip-B36-rp-lookup.zip
+          unzip -tq dist/M55-Turnip-B37-gpu-timing.zip
           (cd dist && sha256sum -c SHA256SUMS)
-          gh release create m55-turnip-b36-rp-lookup dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B36 RP Lookup" --notes-file docs/m55-turnip-build36.md
+          gh release create m55-turnip-b37-gpu-timing dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B37 GPU Timing" --notes-file docs/m55-turnip-build37.md
