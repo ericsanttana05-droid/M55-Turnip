@@ -162,9 +162,8 @@ struct m55_b40_registry {
    // Four subdivisions per power of two; values <8 remain exact.
    // 0 is a separate class. Integer shifts avoid floating-point overhead.
    static uint64_t band(uint64_t v) {
-      unsigned shift=0;
-      while(v>=8){v>>=1;++shift;}
-      return (uint64_t(shift)<<3)|v;
+      const unsigned shift=v>=8?61u-static_cast<unsigned>(__builtin_clzll(v)):0u;
+      return (uint64_t(shift)<<3)|(v>>shift);
    }
    static signature_t classify(signature_t s) {
       s[0]=band(s[0]);s[1]=band(s[1]);
@@ -437,10 +436,12 @@ int main(){
    r.discover(5,30000,now);s=r.find(5,now);assert(s);
    auto &fresh=r.select(*s,a,now);assert(fresh.policy.generation!=gen&&!fresh.negative&&r.n_expired==1);
    assert(!r.observe(5,gen,false,100000,1000,now));
+   const auto previous=fresh.policy.generation;
    now+=R::ttl+1;assert(r.active(now)==0);
    assert(r.discover(5,30000,now));
    auto &fresh2=r.select(*r.find(5,now),a,now);
-   assert(fresh2.policy.generation!=fresh.policy.generation || &fresh2==&fresh);
+   assert(fresh2.policy.generation>previous);
+   assert(!r.observe(5,previous,false,100000,1000,now));
    assert(!r.observe(5,gen,false,100000,1000,now));
    puts("PASS: B40 bounded per-device load classes, exact structural keys, reuse/LRU, delayed epoch rejection, negative suppression, positive learning, probe budget");
 }
