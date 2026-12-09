@@ -1,13 +1,13 @@
-name: M55 Turnip B38 Adaptive GPU
+name: M55 Turnip B39 Dynamic GPU
 on:
   push:
-    branches: [m55-performance-build38-adaptive-gpu]
+    branches: [m55-performance-build39-dynamic-gpu]
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   build:
-    if: github.ref == 'refs/heads/m55-performance-build38-adaptive-gpu'
+    if: github.ref == 'refs/heads/m55-performance-build39-dynamic-gpu'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -19,7 +19,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y g++ ninja-build unzip flex bison git perl python3-pip glslang-tools curl zip
           pip3 install --break-system-packages meson mako
-      - name: Build audited B38 on exact B34 family
+      - name: Build audited B39 on exact B34 family
         timeout-minutes: 18
         env:
           GIT_CONFIG_COUNT: '3'
@@ -34,21 +34,21 @@ jobs:
           resolved=$(git ls-remote --get-url https://gitlab.freedesktop.org/mesa/mesa.git)
           test "$resolved" = https://github.com/chaotic-cx/mesa-mirror.git
           echo "Mesa transport: $resolved (same pinned commit; original recipe unchanged)"
-          bash -n build_b38.sh
-          bash build_b38.sh
+          bash -n build_b39.sh
+          bash build_b39.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: M55-Turnip-B38-adaptive-gpu
+          name: M55-Turnip-B39-dynamic-gpu
           path: dist/
           if-no-files-found: error
       - name: Publish verified experimental driver
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          unzip -tq dist/M55-Turnip-B38-adaptive-gpu.zip
+          unzip -tq dist/M55-Turnip-B39-dynamic-gpu.zip
           (cd dist && sha256sum -c SHA256SUMS)
-          if gh release view m55-turnip-b38-adaptive-gpu --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo 'B38 release already exists; not replacing it.'
+          if gh release view m55-turnip-b39-dynamic-gpu --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'B39 release already exists; not replacing it.'
             exit 0
           fi
-          gh release create m55-turnip-b38-adaptive-gpu dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B38 Adaptive GPU" --notes-file docs/m55-turnip-build38.md
+          gh release create m55-turnip-b39-dynamic-gpu dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B39 Dynamic GPU" --notes-file docs/m55-turnip-build39.md
