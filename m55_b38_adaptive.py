@@ -120,7 +120,7 @@ replace("""   // Record a small subset of eligible BANDWIDTH passes using the
        !config.test(metric_flag::TS) &&
        !config.test(mod_flag::PREEMPT_OPTIMIZE) && !early_return_mode &&
        !cmd_state->per_layer_render_area && rp_state->drawcall_count >= 5) {
-      const auto baseline = history.bandwidth.get_optimal_mode(history, cmd_state, pass, framebuffer, rp_state);
+      const auto baseline = history.bandwidth.get_optimal_mode(history, cmd_state, pass, framebuffer, rp_state, 12, true);
       m55_b38_mode = baseline;
       if (baseline == render_mode::SYSMEM) {
          const auto &area = cmd_state->render_areas[0];
@@ -157,12 +157,18 @@ replace("""   // Record a small subset of eligible BANDWIDTH passes using the
 replace("   *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(history_handle), config, rp_state->drawcall_count);",
 """   *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(history_handle), config, rp_state->drawcall_count);
    (*rp_ctx)->m55_b38_generation = m55_b38_generation;""")
-replace("""   if (config.is_enabled(algorithm::BANDWIDTH))
-      return history.bandwidth.get_optimal_mode(history, cmd_state, pass, framebuffer, rp_state);""",
+replace("""   if (config.is_enabled(algorithm::BANDWIDTH)) {
+      const bool m55 = device->physical_device->dev_id.chip_id == 0x6060201ull;
+      const uint64_t factor = m55 ? 12 : 11;
+      return history.bandwidth.get_optimal_mode(history, cmd_state, pass, framebuffer, rp_state, factor, m55);
+   }""",
 """   if (m55_b38_mode)
       return *m55_b38_mode;
-   if (config.is_enabled(algorithm::BANDWIDTH))
-      return history.bandwidth.get_optimal_mode(history, cmd_state, pass, framebuffer, rp_state);""")
+   if (config.is_enabled(algorithm::BANDWIDTH)) {
+      const bool m55 = device->physical_device->dev_id.chip_id == 0x6060201ull;
+      const uint64_t factor = m55 ? 12 : 11;
+      return history.bandwidth.get_optimal_mode(history, cmd_state, pass, framebuffer, rp_state, factor, m55);
+   }""")
 # B37 already validates timestamps and updates SAMPLES before this branch.
 # Read fence-completed sample once per entry; delayed generations discarded.
 replace("""         struct m55_bucket {
