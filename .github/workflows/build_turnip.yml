@@ -5,22 +5,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
-  actions: write
 jobs:
   build:
     if: github.ref == 'refs/heads/m55-performance-build37-gpu-timing'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Cancel stalled B37 attempt 48167503348
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          status=$(gh run view 48167503348 --repo "$GITHUB_REPOSITORY" --json status --jq .status)
-          if [ "$status" != completed ]; then
-            gh run cancel 48167503348 --repo "$GITHUB_REPOSITORY"
-          fi
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -32,12 +22,18 @@ jobs:
       - name: Build audited B37 on exact B34 family
         timeout-minutes: 18
         env:
-          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_COUNT: '3'
           GIT_CONFIG_KEY_0: http.lowSpeedLimit
           GIT_CONFIG_VALUE_0: '1024'
           GIT_CONFIG_KEY_1: http.lowSpeedTime
           GIT_CONFIG_VALUE_1: '90'
+          GIT_CONFIG_KEY_2: url.https://github.com/chaotic-cx/mesa-mirror.git.insteadOf
+          GIT_CONFIG_VALUE_2: https://gitlab.freedesktop.org/mesa/mesa.git
         run: |
+          set -euo pipefail
+          resolved=$(git ls-remote --get-url https://gitlab.freedesktop.org/mesa/mesa.git)
+          test "$resolved" = https://github.com/chaotic-cx/mesa-mirror.git
+          echo "Mesa transport: $resolved (same pinned commit; original recipe unchanged)"
           bash -n build_b37.sh
           bash build_b37.sh
       - uses: actions/upload-artifact@v4
