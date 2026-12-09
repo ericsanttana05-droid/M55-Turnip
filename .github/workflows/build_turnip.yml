@@ -1,19 +1,19 @@
-name: M55 Turnip B41 Smart Admission
+name: M55 Turnip B42 Performance Recovery
 on:
   push:
-    branches: [m55-performance-build41-smart-admission]
+    branches: [m55-performance-build42-recovery]
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   build:
-    if: github.ref == 'refs/heads/m55-performance-build41-smart-admission'
+    if: github.ref == 'refs/heads/m55-performance-build42-recovery'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        profile: [smart, control]
+        profile: [lean, trace]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,10 +23,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y g++ ninja-build unzip flex bison git perl python3-pip glslang-tools curl zip
           pip3 install --break-system-packages meson mako
-      - name: Build audited B41 on exact B34 family
+      - name: Build audited B42 on exact B34 family
         timeout-minutes: 18
         env:
-          M55_B41_PROFILE: ${{ matrix.profile }}
+          M55_B42_PROFILE: ${{ matrix.profile }}
           GIT_CONFIG_COUNT: '3'
           GIT_CONFIG_KEY_0: http.lowSpeedLimit
           GIT_CONFIG_VALUE_0: '1024'
@@ -39,11 +39,11 @@ jobs:
           resolved=$(git ls-remote --get-url https://gitlab.freedesktop.org/mesa/mesa.git)
           test "$resolved" = https://github.com/chaotic-cx/mesa-mirror.git
           echo "Mesa transport: $resolved (same pinned commit; original recipe unchanged)"
-          bash -n build_b41.sh
-          bash build_b41.sh
+          bash -n build_b42.sh
+          bash build_b42.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: M55-Turnip-B41-${{ matrix.profile }}
+          name: M55-Turnip-B42-${{ matrix.profile }}
           path: dist/
           if-no-files-found: error
   publish:
@@ -55,39 +55,50 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: M55-Turnip-B41-*
+          pattern: M55-Turnip-B42-*
           path: verified
-      - name: Verify both profiles and publish
+      - name: Verify paired recovery baselines and publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for p in smart control; do
-            (cd "verified/M55-Turnip-B41-$p" && sha256sum -c SHA256SUMS && unzip -tq "M55-Turnip-B41-$p.zip")
+          for p in lean trace; do
+            (cd "verified/M55-Turnip-B42-$p" && sha256sum -c SHA256SUMS && unzip -tq "M55-Turnip-B42-$p.zip")
           done
           python3 - <<'PY'
-          import json
+          import json,hashlib,zipfile
           from pathlib import Path
-          a,b=[Path("verified")/("M55-Turnip-B41-"+p) for p in ("smart","control")]
+          a,b=[Path("verified")/("M55-Turnip-B42-"+p) for p in ("lean","trace")]
           assert (a/"m55-cache-family.json").read_bytes()==(b/"m55-cache-family.json").read_bytes()
-          x,y=[json.loads((p/"m55-b41-audit.json").read_text()) for p in (a,b)]
-          assert x["profile"]=="smart" and y["profile"]=="control"
-          assert x["normalized_sha256"]==y["normalized_sha256"]
-          assert x["before_sha256"]==y["before_sha256"]
-          assert x["after_sha256"]!=y["after_sha256"]
-          print("PASS: B41 matched cache family and normalized source; only exploration switch differs")
+          assert (a/"m55-b36-audit.json").read_bytes()==(b/"m55-b36-audit.json").read_bytes()
+          assert (a/"m55-b35-audit.json").read_bytes()==(b/"m55-b35-audit.json").read_bytes()
+          x,y=[json.loads((p/"m55-b42-audit.json").read_text()) for p in (a,b)]
+          assert x["profile"]=="lean" and y["profile"]=="trace"
+          assert not x["b37_timestamp_sampling"] and y["b37_timestamp_sampling"]
+          assert not x["b38_b41_adaptation"] and not y["b38_b41_adaptation"]
+          assert x["final_autotune_source_sha256"]==y["b36_source_sha256"]
+          w=json.loads((b/"m55-b37-audit.json").read_text())
+          assert w["before_sha256"]==x["final_autotune_source_sha256"]
+          assert w["after_sha256"]==y["final_autotune_source_sha256"]
+          for p,info in ((a,x),(b,y)):
+              with zipfile.ZipFile(p/("M55-Turnip-B42-"+info["profile"]+".zip")) as z:
+                  assert hashlib.sha256(z.read("libvulkan_freedreno.so")).hexdigest()==info["driver_sha256"]
+          assert x["driver_sha256"]!=y["driver_sha256"]
+          print("PASS: B42 matched B36 baseline, exact B37 trace delta and shared cache family")
           PY
           mkdir publish
-          for p in smart control; do
-            d="verified/M55-Turnip-B41-$p"
-            cp "$d/M55-Turnip-B41-$p.zip" "publish/"
-            cp "$d/m55-b41-audit.json" "publish/m55-b41-$p-audit.json"
-            cp "$d/m55-b41-admission.patch" "publish/m55-b41-$p.patch"
+          for p in lean trace; do
+            d="verified/M55-Turnip-B42-$p"
+            cp "$d/M55-Turnip-B42-$p.zip" publish/
+            cp "$d/m55-b42-audit.json" "publish/m55-b42-$p-audit.json"
           done
-          cp verified/M55-Turnip-B41-smart/m55-cache-family.json publish/
+          cp verified/M55-Turnip-B42-trace/m55-b37-timing.patch publish/
+          cp verified/M55-Turnip-B42-trace/m55-b37-audit.json publish/
+          cp verified/M55-Turnip-B42-lean/m55-b36-audit.json publish/
+          cp verified/M55-Turnip-B42-lean/m55-cache-family.json publish/
           (cd publish && sha256sum * > SHA256SUMS)
-          if gh release view m55-turnip-b41-smart-admission --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo 'B41 release already exists; not replacing it.'
+          if gh release view m55-turnip-b42-recovery --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'B42 release already exists; not replacing it.'
             exit 0
           fi
-          gh release create m55-turnip-b41-smart-admission publish/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B41 Smart Admission" --notes-file docs/m55-turnip-build41.md
+          gh release create m55-turnip-b42-recovery publish/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "M55 Turnip B42 Performance Recovery" --notes-file docs/m55-turnip-build42.md
