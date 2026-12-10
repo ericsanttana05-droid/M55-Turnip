@@ -1,12 +1,20 @@
-name: Build BOTWRecomp M55 Edition V13.4
+name: Build BOTWRecomp M55 Edition V13.5
 
 on:
   push:
-    branches: [m55-botwrecomp-v13-4]
+    branches: [m55-botwrecomp-v13-5]
   workflow_dispatch:
+    inputs:
+      pgo:
+        description: "Build type (generate is instrumented, not a benchmark APK)"
+        type: choice
+        options:
+          - off
+          - generate
+        default: off
 
 concurrency:
-  group: botwrecomp-m55-v13-4
+  group: botwrecomp-m55-v13-5
   cancel-in-progress: false
 
 permissions:
@@ -14,7 +22,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/m55-botwrecomp-v13-4'
+    if: github.ref == 'refs/heads/m55-botwrecomp-v13-5'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -57,6 +65,7 @@ jobs:
           cache-read-only: false
       - name: Compile and verify APK
         env:
+          M55_PGO_MODE: ${{ inputs.pgo || 'off' }}
           M55_KEYSTORE: ${{ secrets.M55_KEYSTORE_BASE64 }}
           M55_PASSWORD: ${{ secrets.M55_KEYSTORE_PASSWORD }}
         shell: bash
@@ -78,7 +87,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: BOTWRecomp-M55-V13.4
+          name: BOTWRecomp-M55-V13.5-${{ inputs.pgo || 'off' }}
           path: |
             botw_m55_dist/BOTWRecomp-M55.apk
             botw_m55_dist/SHA256SUMS
@@ -88,10 +97,10 @@ jobs:
       - name: Upload corresponding application source
         uses: actions/upload-artifact@v4
         with:
-          name: BOTWRecomp-M55-V13.4-source
+          name: BOTWRecomp-M55-V13.5-source
           path: |
-            botw_m55_dist/BOTWRecomp-M55-V13.4-source.tar.gz
-            botw_m55_dist/m55-v13.4.patch
+            botw_m55_dist/BOTWRecomp-M55-V13.5-source.tar.gz
+            botw_m55_dist/m55-v13.5.patch
             botw_m55_dist/submodules.txt
             botw_m55_dist/upstream-commit.txt
             build_botw_m55.sh
@@ -149,21 +158,24 @@ jobs:
             tests/m55_v132_gpu_wake.py
             tests/m55_v133_fractal_suite.py
             tests/m55_v134_deep_fusion.py
-            docs/m55-v13.4.md
+            tests/m55_v135_fractal_final.py
+            docs/m55-v13.5.md
           if-no-files-found: error
       - name: Publish direct APK and corresponding source
         env:
+          PGO_MODE: ${{ inputs.pgo || 'off' }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
-          tag="m55-app-v13.4"
+          tag="m55-app-v13.5"
+          if [ "$PGO_MODE" = generate ]; then tag="$tag-pgo-collect"; fi
           assets=(
             "botw_m55_dist/BOTWRecomp-M55.apk"
             "botw_m55_dist/SHA256SUMS"
             "botw_m55_dist/signing-cert.txt"
-            "botw_m55_dist/BOTWRecomp-M55-V13.4-source.tar.gz"
-            "botw_m55_dist/m55-v13.4.patch"
+            "botw_m55_dist/BOTWRecomp-M55-V13.5-source.tar.gz"
+            "botw_m55_dist/m55-v13.5.patch"
             "botw_m55_dist/submodules.txt"
             "botw_m55_dist/upstream-commit.txt"
             "build_botw_m55.sh"
@@ -221,6 +233,7 @@ jobs:
             "tests/m55_v132_gpu_wake.py"
             "tests/m55_v133_fractal_suite.py"
             "tests/m55_v134_deep_fusion.py"
+            "tests/m55_v135_fractal_final.py"
           )
           for asset in "${assets[@]}"; do test -s "$asset"; done
           if gh release view "$tag" >/dev/null 2>&1; then
@@ -233,6 +246,6 @@ jobs:
               fi
             done
           else
-            gh release create "$tag" --target "$GITHUB_SHA" --title "BOTWRecomp M55 Edition V13.4" --notes-file docs/m55-v13.4.md --prerelease --latest=false "${assets[@]}"
+            gh release create "$tag" --target "$GITHUB_SHA" --title "BOTWRecomp M55 Edition V13.5" --notes-file docs/m55-v13.5.md --prerelease --latest=false "${assets[@]}"
           fi
           printf '[Download APK directly](https://github.com/%s/releases/download/%s/BOTWRecomp-M55.apk)\n' "$GH_REPO" "$tag" >> "$GITHUB_STEP_SUMMARY"
