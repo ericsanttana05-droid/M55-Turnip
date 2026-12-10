@@ -107,8 +107,11 @@ for anchor in (
     "VkResult sr = vkQueueSubmit2(g_vk.queue, 1, &si, submit_fence);",
     "seq_submitted(submit_seq);",
     "bool ok = atomic_load(&done_cached) >= seq;",
-    "else if (r == VK_SUCCESS) done_note(seq), cq_resolve_done(seq);",
-    "if (r == VK_SUCCESS) gcopy_retire(seq);",
+    # V8.3 already replaced the upstream single-line success branch with
+    # a guarded block; keep its completion and retirement semantics intact.
+    "if (r == VK_SUCCESS) {\n        done_note(seq);\n        cq_resolve_done(seq);\n#ifdef __ANDROID__\n        gcopy_retire(seq);\n#endif\n    } else {",
+    "if (r == VK_TIMEOUT) FATAL(",
+    "else if (r == VK_ERROR_DEVICE_LOST) FATAL(",
 ):
     assert anchor in s,anchor
 
