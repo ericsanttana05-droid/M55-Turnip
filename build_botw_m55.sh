@@ -76,13 +76,13 @@ python3 "$ROOT/tests/m55_v134_deep_fusion.py" "$SRC"
 python3 "$ROOT/tests/m55_v135_fractal_final.py" "$SRC"
 python3 "$ROOT/tests/m55_v136_adaptive_upstream.py" "$SRC"
 git diff --check
-git diff > "$DIST/m55-v13.6.patch"
-test -s "$DIST/m55-v13.6.patch"
+git diff > "$DIST/m55-v13.6-antutu.patch"
+test -s "$DIST/m55-v13.6-antutu.patch"
 git submodule status --recursive > "$DIST/submodules.txt"
 printf '%s\n' "$UPSTREAM" > "$DIST/upstream-commit.txt"
 # Preserve upstream source and licenses, including LSFG and submodules.
 # No game assets, user data, or proprietary Lossless.dll are fetched.
-tar --exclude-vcs -czf "$DIST/BOTWRecomp-M55-V13.6-source.tar.gz" -C "$SRC" .
+tar --exclude-vcs -czf "$DIST/BOTWRecomp-M55-V13.6-AnTuTu-source.tar.gz" -C "$SRC" .
 bash android/deps/build_deps.sh
 bash android/deps/build_ffmpeg.sh
 bash android/deps/build_gen_deps.sh
@@ -103,19 +103,22 @@ for attempt in 1 2 3; do
 done
 APK=app/build/outputs/apk/release/app-release.apk
 test -s "$APK"
-cp "$APK" "$DIST/BOTWRecomp-M55.apk"
+cp "$APK" "$DIST/BOTWRecomp-M55-V13.6-AnTuTu.apk"
 BT="$ANDROID_HOME/build-tools/36.0.0"
-"$BT/apksigner" verify --verbose "$DIST/BOTWRecomp-M55.apk"
-"$BT/aapt" dump badging "$DIST/BOTWRecomp-M55.apk" | tee "$DIST/apk-badging.txt"
-"$BT/aapt" dump xmltree "$DIST/BOTWRecomp-M55.apk" AndroidManifest.xml > "$DIST/apk-manifest.txt"
+"$BT/apksigner" verify --verbose "$DIST/BOTWRecomp-M55-V13.6-AnTuTu.apk"
+"$BT/aapt" dump badging "$DIST/BOTWRecomp-M55-V13.6-AnTuTu.apk" | tee "$DIST/apk-badging.txt"
+"$BT/aapt" dump xmltree "$DIST/BOTWRecomp-M55-V13.6-AnTuTu.apk" AndroidManifest.xml > "$DIST/apk-manifest.txt"
 ! grep -Eq "GameKeepAlive|FOREGROUND_SERVICE_SPECIAL_USE" "$DIST/apk-manifest.txt"
 grep -Fq "BuildService" "$DIST/apk-manifest.txt"
-grep -F "package: name='com.botwrecomp.android.m55.v2' versionCode='138'" "$DIST/apk-badging.txt"
-python3 - "$DIST/BOTWRecomp-M55.apk" <<'PY'
+grep -F "package: name='com.antutu.ABenchMark' versionCode='138' versionName='0.6.5-beta-m55-v13.6-antutu'" "$DIST/apk-badging.txt"
+grep -Fx "application-label:'BOTWRecomp M55 AnTuTu'" "$DIST/apk-badging.txt"
+"$BT/aapt" dump xmltree "$DIST/BOTWRecomp-M55-V13.6-AnTuTu.apk" res/xml/shortcuts.xml > "$DIST/apk-shortcuts.txt"
+test "$(grep -Fc '"com.antutu.ABenchMark"' "$DIST/apk-shortcuts.txt")" -eq 3
+python3 - "$DIST/BOTWRecomp-M55-V13.6-AnTuTu.apk" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
     assert z.testzip() is None
     for lib in ("libmain.so", "libSDL3.so", "libshaderc_shared.so", "libzig.so", "libpymain.so", "libavcodec.so"):
         assert "lib/arm64-v8a/" + lib in z.namelist(), lib
 PY
-(cd "$DIST" && sha256sum BOTWRecomp-M55.apk > SHA256SUMS)
+(cd "$DIST" && sha256sum BOTWRecomp-M55-V13.6-AnTuTu.apk > SHA256SUMS)
