@@ -63,8 +63,8 @@ replace('"skip_shader","skip_pipeline","skip_compute","skip_collision","meta_pro
         '"skip_shader","skip_pipeline","skip_compute","skip_collision","meta_program_ok","compute_meta_hit","compute_meta_miss","compute_meta_store"};')
 replace("static _Atomic bool m55_shader_profile;",
         "static _Atomic bool m55_shader_profile;\nstatic bool m55_compute_cache_on;")
-replace("typedef struct { Prog p; ShaderInfo *si; VkPipeline pipe; uint32_t local[3]; uint64_t code_addr; } CsProg;",
-        """typedef struct { Prog p; ShaderInfo *si; VkPipeline pipe; uint32_t local[3]; uint64_t code_addr;
+replace("typedef struct { Prog p; ShaderInfo *si; VkPipeline pipe; uint32_t local[3]; uint64_t code_addr; bool warmed, warm_seen; } CsProg;",
+        """typedef struct { Prog p; ShaderInfo *si; VkPipeline pipe; uint32_t local[3]; uint64_t code_addr; bool warmed, warm_seen;
     uint64_t m55_h1,m55_h2;
     uint32_t *m55_spv;
     size_t m55_words;

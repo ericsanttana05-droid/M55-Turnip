@@ -93,8 +93,8 @@ for anchor in (
     'case CMD_BIND_TEXTURES_DEFERRED:',
     'memcpy(&st.tex[r->x[0]][r->x[1] + i], (const uint8_t *)(uintptr_t)r->x[3] + i * 8, 8);',
     'if ((dchain || dchain_after) && r->op != CMD_DISPATCH && !dchain_keeps(r->op))',
-    'case CMD_DRAW_ARRAYS: draw(r, false); split_long_pass(); break;',
-    'case CMD_DRAW_ELEMENTS: draw(r, true); split_long_pass(); break;',
+    'case CMD_DRAW_ARRAYS: frame_draws++; draw(r, false); split_long_pass(); break;',
+    'case CMD_DRAW_ELEMENTS: frame_draws++; draw(r, true); split_long_pass(); break;',
     'if (!g_inplace_copy && bit && bit < 1u << 8 && AB("copy") != 1)',
     'if(elapsed>m55_sched_deadline(m55_sub_slots,base,depth)) return false;',
 ):
