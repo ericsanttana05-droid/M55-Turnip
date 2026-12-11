@@ -1,8 +1,8 @@
-name: Build BOTWRecomp M55 Edition V13.6
+name: Build BOTWRecomp M55 V13.6 AnTuTu
 
 on:
   push:
-    branches: [m55-botwrecomp-v13-6]
+    branches: [m55-botwrecomp-v13-6-antutu]
   workflow_dispatch:
     inputs:
       pgo:
@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/m55-botwrecomp-v13-6'
+    if: github.ref == 'refs/heads/m55-botwrecomp-v13-6-antutu'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -78,7 +78,7 @@ jobs:
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=m55\nkeyPassword=%s\n' "$keydir/m55.p12" "$M55_PASSWORD" "$M55_PASSWORD" > "$keydir/keystore.properties"
           keytool -list -storetype PKCS12 -keystore "$keydir/m55.p12" -storepass:env M55_PASSWORD -alias m55 >/dev/null
           bash build_botw_m55.sh
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs botw_m55_dist/BOTWRecomp-M55.apk | tee botw_m55_dist/signing-cert.txt
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs botw_m55_dist/BOTWRecomp-M55-V13.6-AnTuTu.apk | tee botw_m55_dist/signing-cert.txt
           keytool -exportcert -storetype PKCS12 -keystore "$keydir/m55.p12" -storepass:env M55_PASSWORD -alias m55 > "$RUNNER_TEMP/m55-cert.der"
           fingerprint="$(sha256sum "$RUNNER_TEMP/m55-cert.der" | cut -d ' ' -f1)"
           test "$fingerprint" = "c2ecc4d14eaa95e1fac627eaed64276a3525a348d0f07ef52e36f8fe87676554" || { echo "::error::Signing certificate differs from V2.1"; exit 1; }
@@ -87,9 +87,9 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: BOTWRecomp-M55-V13.6-${{ inputs.pgo || 'off' }}
+          name: BOTWRecomp-M55-V13.6-AnTuTu-${{ inputs.pgo || 'off' }}
           path: |
-            botw_m55_dist/BOTWRecomp-M55.apk
+            botw_m55_dist/BOTWRecomp-M55-V13.6-AnTuTu.apk
             botw_m55_dist/SHA256SUMS
             botw_m55_dist/apk-badging.txt
             botw_m55_dist/signing-cert.txt
@@ -97,10 +97,10 @@ jobs:
       - name: Upload corresponding application source
         uses: actions/upload-artifact@v4
         with:
-          name: BOTWRecomp-M55-V13.6-source
+          name: BOTWRecomp-M55-V13.6-AnTuTu-source
           path: |
-            botw_m55_dist/BOTWRecomp-M55-V13.6-source.tar.gz
-            botw_m55_dist/m55-v13.6.patch
+            botw_m55_dist/BOTWRecomp-M55-V13.6-AnTuTu-source.tar.gz
+            botw_m55_dist/m55-v13.6-antutu.patch
             botw_m55_dist/submodules.txt
             botw_m55_dist/upstream-commit.txt
             build_botw_m55.sh
@@ -169,14 +169,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
-          tag="m55-app-v13.6"
+          tag="m55-app-v13.6-antutu"
           if [ "$PGO_MODE" = generate ]; then tag="$tag-pgo-collect"; fi
           assets=(
-            "botw_m55_dist/BOTWRecomp-M55.apk"
+            "botw_m55_dist/BOTWRecomp-M55-V13.6-AnTuTu.apk"
             "botw_m55_dist/SHA256SUMS"
             "botw_m55_dist/signing-cert.txt"
-            "botw_m55_dist/BOTWRecomp-M55-V13.6-source.tar.gz"
-            "botw_m55_dist/m55-v13.6.patch"
+            "botw_m55_dist/BOTWRecomp-M55-V13.6-AnTuTu-source.tar.gz"
+            "botw_m55_dist/m55-v13.6-antutu.patch"
             "botw_m55_dist/submodules.txt"
             "botw_m55_dist/upstream-commit.txt"
             "build_botw_m55.sh"
@@ -248,6 +248,6 @@ jobs:
               fi
             done
           else
-            gh release create "$tag" --target "$GITHUB_SHA" --title "BOTWRecomp M55 Edition V13.6" --notes-file docs/m55-v13.6.md --prerelease --latest=false "${assets[@]}"
+            gh release create "$tag" --target "$GITHUB_SHA" --title "BOTWRecomp M55 V13.6 AnTuTu" --notes-file docs/m55-v13.6.md --prerelease --latest=false "${assets[@]}"
           fi
-          printf '[Download APK directly](https://github.com/%s/releases/download/%s/BOTWRecomp-M55.apk)\n' "$GH_REPO" "$tag" >> "$GITHUB_STEP_SUMMARY"
+          printf '[Download APK directly](https://github.com/%s/releases/download/%s/BOTWRecomp-M55-V13.6-AnTuTu.apk)\n' "$GH_REPO" "$tag" >> "$GITHUB_STEP_SUMMARY"
