@@ -146,7 +146,10 @@ local("    if (in_pass && !st.rt_dirty) return;",
     }""")
 local("    vk_end_pass();","    vk_end_pass();\n    m55_pi_step(pi,PI_RETIRE);")
 local("#ifdef __ANDROID__\n    {   // LARECOMP_VK_ASYNC:","    m55_pi_step(pi,PI_SCENE);\n#ifdef __ANDROID__\n    {   // LARECOMP_VK_ASYNC:")
-local("            renderer_submit();","            { renderer_submit(); m55_pi_count(pi,PIM_CHUNK); }")
+# The upstream first-part submit has its own trigger. Count only timed chunks.
+timed_chunk = "                if(m55_render_on()) m55_render_add(H_CHUNK_TRIGGER,1);\n"
+local(timed_chunk + "                renderer_submit();",
+      timed_chunk + "                renderer_submit();\n                m55_pi_count(pi,PIM_CHUNK);")
 local("    if (dl_on == 2) renderer_flush();","    if (dl_on == 2) { renderer_flush(); m55_pi_count(pi,PIM_FLUSH); }")
 local("#ifdef __ANDROID__\n    vk_bc_shadows_resolve","    m55_pi_step(pi,PI_SUBMIT);\n#ifdef __ANDROID__\n    vk_bc_shadows_resolve")
 before("    st.rt_dirty = false;","PI_BC")
