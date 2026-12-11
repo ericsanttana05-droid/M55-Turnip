@@ -190,10 +190,16 @@ s=p.read_text()
 assert ".gpu_floor = 0," in s,"Preserve upstream off default"
 p=root/"android/botwrecompandroid/app/build.gradle.kts"
 s=p.read_text()
-once('versionName = "0.6.4-beta-m55-v13.5"','versionName = "0.6.5-beta-m55-v13.6"')
+once('versionName = "0.6.4-beta-m55-v13.5"','versionName = "0.6.5-beta-m55-v13.6-antutu"')
 once("versionCode = 137","versionCode = 138")
-assert 'applicationId = "com.botwrecomp.android.m55.v2"' in s
+once('applicationId = "com.botwrecomp.android.m55.v2"',
+     'applicationId = "com.antutu.ABenchMark"')
 assert 'create("antutu")' not in s
+assert 'appId.set(v.applicationId)' in s
+p.write_text(s)
+p=root/"android/botwrecompandroid/app/src/main/AndroidManifest.xml"
+s=p.read_text()
+once('android:label="BOTWRecomp M55"', 'android:label="BOTWRecomp M55 AnTuTu"')
 p.write_text(s)
 p=root/"android/botwrecompandroid/app/src/main/java/com/botwrecompandroid/BOTWRecompAndroidActivity.java"
 s=p.read_text()
