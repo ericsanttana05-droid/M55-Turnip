@@ -112,8 +112,23 @@ BT="$ANDROID_HOME/build-tools/36.0.0"
 grep -Fq "BuildService" "$DIST/apk-manifest.txt"
 grep -F "package: name='com.antutu.ABenchMark' versionCode='138' versionName='0.6.5-beta-m55-v13.6-antutu'" "$DIST/apk-badging.txt"
 grep -Fx "application-label:'BOTWRecomp M55 AnTuTu'" "$DIST/apk-badging.txt"
-"$BT/aapt" dump xmltree "$DIST/BOTWRecomp-M55-V13.6-AnTuTu.apk" res/xml/shortcuts.xml > "$DIST/apk-shortcuts.txt"
-test "$(grep -Fc '"com.antutu.ABenchMark"' "$DIST/apk-shortcuts.txt")" -eq 3
+grep -Fq 'android.app.shortcuts' "$DIST/apk-manifest.txt"
+python3 - app/build <<'PY'
+from pathlib import Path
+import sys
+from xml.etree import ElementTree
+
+# Release packaging can rename the binary resource path.
+# Check the generated inputs before resource names are shortened.
+target_package = "{http://schemas.android.com/apk/res/android}targetPackage"
+expected = ["com.antutu.ABenchMark"] * 3
+for path in Path(sys.argv[1]).rglob("shortcuts.xml"):
+    root = ElementTree.parse(path).getroot()
+    if [intent.get(target_package) for intent in root.iter("intent")] == expected:
+        break
+else:
+    raise SystemExit("Generated shortcuts do not target the AnTuTu package")
+PY
 python3 - "$DIST/BOTWRecomp-M55-V13.6-AnTuTu.apk" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
