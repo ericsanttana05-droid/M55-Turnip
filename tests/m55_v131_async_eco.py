@@ -73,7 +73,7 @@ for anchor in ("while (q_head == q_tail) pthread_cond_wait(&q_more, &q_lock);",
                "q_done = r.id;", "q_head++;", "if (type == REQ_PRESENT) q_presents++;",
                "if (r.type == REQ_PRESENT) q_presents--;",
                "mark_fences(handle, next, 0);", "push(REQ_EXEC, handle, copy);",
-               "snap_buf_put(r.p);", "plat_render_work(frame_cpu, 16666667ull);"):
+               "snap_buf_put(r.p);", "plat_render_work(frame_cpu, fps_mode_now() == 5 ? 8333333ull : 16666667ull);"):
     assert anchor in s,anchor
 # Test the actual helper bodies, not a reimplementation.
 a=helper.index("static inline bool m55_notify_less")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""M55 V13.6: 0.6.5-beta integration, adaptive depth restarts, validated descriptor fast path."""
+"""M55 V13.6: 0.7.0-beta integration, adaptive depth restarts, validated descriptor fast path."""
 from pathlib import Path
 import sys,subprocess,tempfile
 root=Path(sys.argv[1])
@@ -190,14 +190,14 @@ s=p.read_text()
 assert ".gpu_floor = 0," in s,"Preserve upstream off default"
 p=root/"android/botwrecompandroid/app/build.gradle.kts"
 s=p.read_text()
-once('versionName = "0.6.4-beta-m55-v13.5"','versionName = "0.6.5-beta-m55-v13.6"')
-once("versionCode = 137","versionCode = 138")
+once('versionName = "0.6.4-beta-m55-v13.5"','versionName = "0.7.0-beta-m55-v13.7"')
+once("versionCode = 137","versionCode = 139")
 assert 'applicationId = "com.botwrecomp.android.m55.v2"' in s
 assert 'create("antutu")' not in s
 p.write_text(s)
 p=root/"android/botwrecompandroid/app/src/main/java/com/botwrecompandroid/BOTWRecompAndroidActivity.java"
 s=p.read_text()
-once("botwrecomp-V13.5-diag","botwrecomp-V13.6-diag")
-once("m55-v13.5-%p.profraw","m55-v13.6-%p.profraw")
+once("botwrecomp-V13.5-diag","botwrecomp-V13.7-diag")
+once("m55-v13.5-%p.profraw","m55-v13.7-%p.profraw")
 p.write_text(s)
 print("PASS: V13.6 adaptive depth prediction, validated descriptor path, upstream warm lane and frame accounting")

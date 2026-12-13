@@ -163,7 +163,7 @@ r"""        frame_work += elapsed;
             if(r.type==REQ_PRESENT) { memset(m55_req,0,sizeof m55_req);m55_lists=0; }
         }""")
 for a in ("frame_cpu += cpu_timing ? render_cpu_ns() - cpu0 : elapsed;",
-          "plat_render_work(frame_cpu, 16666667ull);","q_head++;","q_done = r.id;"):
+          "plat_render_work(frame_cpu, fps_mode_now() == 5 ? 8333333ull : 16666667ull);","q_head++;","q_done = r.id;"):
     if a not in s: raise RuntimeError("V10.5 async invariant missing: "+a)
 p.write_text(s)
 test="#include <stdint.h>\n#include <assert.h>\n"+helper+r"""

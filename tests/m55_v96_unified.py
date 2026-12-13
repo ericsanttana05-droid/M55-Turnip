@@ -149,12 +149,10 @@ s=p.read_text()
 replace(old,new)
 p.write_text(s)
 
-# SAF export: new unique document per process/folder; append on reopen.
-# Do not touch the existing legacy files or delete archives.
+# Keep unique archived logs and the upstream ParcelFileDescriptor lifecycle.
 p=root/"android/botwrecompandroid/app/src/main/java/com/botwrecompandroid/BOTWRecompAndroidActivity.java"
 s=p.read_text()
-replace('    private static final String LOG_NAME = "botwrecomp-log.txt", LOG_PREVIOUS = "botwrecomp-log-previous.txt";',
-r"""    private static Uri m55LogUri, m55LogTree;
+replace('    private static final String LOG_NAME = "botwrecomp-log.txt", LOG_PREVIOUS = "botwrecomp-log-previous.txt";', r"""    private static Uri m55LogUri, m55LogTree;
     private static String m55LogName(String mode) {
         String safe = mode != null && mode.matches("[1-9]") ? mode : "unknown";
         java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS", java.util.Locale.US);
@@ -162,8 +160,15 @@ r"""    private static Uri m55LogUri, m55LogTree;
         return "botwrecomp-V9.6-diag" + safe + "-" + fmt.format(new java.util.Date()) + "Z-" +
                 java.util.UUID.randomUUID().toString().substring(0, 12) + ".txt";
     }""")
-replace("    public static int openLog(boolean first) {",
-        "    public static synchronized int openLog(boolean first, String mode) {")
+replace("""    // A file descriptor to write the log to, -1 without a usable folder. first: the run's first open - the last run's
+    // log becomes the previous one and a new file starts; otherwise this run's is appended to. The descriptor stays
+    // logPfd's until closeLog (native code writes to a dup): detachFd() tells a provider that waits for close() that
+    // there will be none, and HarmonyOS's Android layer then left the file at 0 KB (#634). Native code closes it and
+    // opens it again every few seconds and when the app goes to the background (runtime/platform/android.c).""",
+"""    // The activity owns logPfd until closeLog; native writes to its own duplicate.
+    // Keep one uniquely named document per process and folder and append on reopen.""")
+replace("    public static synchronized int openLog(boolean first) {",
+        "    public static synchronized int openLog(boolean first, String diagnosticMode) {")
 replace("""            List<Doc> kids = self.children(tree, treeId);
             Doc cur = named(kids, LOG_NAME), prev = named(kids, LOG_PREVIOUS);
             if (first && cur != null) {
@@ -173,31 +178,34 @@ replace("""            List<Doc> kids = self.children(tree, treeId);
             }
             Uri file = cur != null ? DocumentsContract.buildDocumentUriUsingTree(tree, cur.id)
                 : DocumentsContract.createDocument(cr, DocumentsContract.buildDocumentUriUsingTree(tree, treeId), "text/plain", LOG_NAME);
-            if (file == null) return -1;
-            android.os.ParcelFileDescriptor pfd = cr.openFileDescriptor(file, first ? "wt" : "wa");
-            return pfd == null ? -1 : pfd.detachFd();""",
+            if (file == null) return -1;""",
 """            if (m55LogUri == null || !tree.equals(m55LogTree)) {
                 Uri file = DocumentsContract.createDocument(cr,
-                        DocumentsContract.buildDocumentUriUsingTree(tree, treeId), "text/plain", m55LogName(mode));
+                        DocumentsContract.buildDocumentUriUsingTree(tree, treeId), "text/plain",
+                        m55LogName(diagnosticMode));
                 if (file == null) return -1;
                 m55LogUri = file;
                 m55LogTree = tree;
             }
-            // Append even on the first open: never truncate a document.
-            android.os.ParcelFileDescriptor pfd = cr.openFileDescriptor(m55LogUri, "wa");
-            return pfd == null ? -1 : pfd.detachFd();""")
+            Uri file = m55LogUri;""")
+replace('first ? new String[] {"wt", "w"} : new String[] {"wa", "rw"}',
+        'new String[] {"wa", "rw"}')
 p.write_text(s)
 
 p=root/"runtime/platform/android.c"
 s=p.read_text()
-replace("""    jmethodID m = (*env)->GetStaticMethodID(env, c, "openLog", "(Z)I");
-    if (m) fd = (*env)->CallStaticIntMethod(env, c, m, (jboolean)first);""",
-r"""    jmethodID m = (*env)->GetStaticMethodID(env, c, "openLog", "(ZLjava/lang/String;)I");
-    const char *diag = getenv("LARECOMP_M55_DIAG");
-    if (!diag || diag[0]<'1' || diag[0]>'9' || diag[1]!='\0') diag = "unknown";
-    jstring mode = m ? (*env)->NewStringUTF(env, diag) : NULL;
-    if (m && mode) fd = (*env)->CallStaticIntMethod(env, c, m, (jboolean)first, mode);
-    if (mode) (*env)->DeleteLocalRef(env, mode);""")
+replace("""    if (m && sig[1] == 'Z') fd = (*env)->CallStaticIntMethod(env, c, m, (jboolean)first);""",
+r"""    if (m && sig[1] == 'Z') {
+        const char *diag = getenv("LARECOMP_M55_DIAG");
+        if (!diag || diag[0]<'1' || diag[0]>'9' || diag[1]!='\0') diag = "unknown";
+        jstring mode = (*env)->NewStringUTF(env, diag);
+        if (mode) {
+            fd = (*env)->CallStaticIntMethod(env, c, m, (jboolean)first, mode);
+            (*env)->DeleteLocalRef(env, mode);
+        }
+    }""")
+replace('log_java("openLog", "(Z)I", first)',
+        'log_java("openLog", "(ZLjava/lang/String;)I", first)')
 p.write_text(s)
 p=root/"android/botwrecompandroid/app/build.gradle.kts"
 s=p.read_text()
