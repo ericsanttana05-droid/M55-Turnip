@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-UPSTREAM=a7b0c24cd69ac347a874ea806c3302a6091b904a
+UPSTREAM=bef514f3999e1469d8c42562944434ecf617e551
 SRC="$ROOT/botw_m55_workdir"
 DIST="$ROOT/botw_m55_dist"
 : "${ANDROID_HOME:?Android SDK required}"
@@ -76,13 +76,13 @@ python3 "$ROOT/tests/m55_v134_deep_fusion.py" "$SRC"
 python3 "$ROOT/tests/m55_v135_fractal_final.py" "$SRC"
 python3 "$ROOT/tests/m55_v136_adaptive_upstream.py" "$SRC"
 git diff --check
-git diff > "$DIST/m55-v13.7.patch"
-test -s "$DIST/m55-v13.7.patch"
+git diff > "$DIST/m55-v13.8.patch"
+test -s "$DIST/m55-v13.8.patch"
 git submodule status --recursive > "$DIST/submodules.txt"
 printf '%s\n' "$UPSTREAM" > "$DIST/upstream-commit.txt"
 # Preserve upstream source and licenses, including LSFG and submodules.
 # No game assets, user data, or proprietary Lossless.dll are fetched.
-tar --exclude-vcs -czf "$DIST/BOTWRecomp-M55-V13.7-source.tar.gz" -C "$SRC" .
+tar --exclude-vcs -czf "$DIST/BOTWRecomp-M55-V13.8-source.tar.gz" -C "$SRC" .
 bash android/deps/build_deps.sh
 bash android/deps/build_ffmpeg.sh
 bash android/deps/build_gen_deps.sh
@@ -112,7 +112,7 @@ BT="$ANDROID_HOME/build-tools/36.0.0"
 grep -Fq "BuildService" "$DIST/apk-manifest.txt"
 grep -Fq 'com.botwrecomp.android.m55.v2.documents' "$DIST/apk-manifest.txt"
 grep -Fq 'DataDocumentsProvider' "$DIST/apk-manifest.txt"
-grep -F "package: name='com.botwrecomp.android.m55.v2' versionCode='139' versionName='0.7.0-beta-m55-v13.7'" "$DIST/apk-badging.txt"
+grep -F "package: name='com.botwrecomp.android.m55.v2' versionCode='140' versionName='0.8.0-beta-m55-v13.8'" "$DIST/apk-badging.txt"
 python3 - "$DIST/BOTWRecomp-M55.apk" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:

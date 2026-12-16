@@ -70,13 +70,13 @@ replace('        wait_why = "ring slot";\n        vk_wait_seq(s->seq);\n        
 #endif
         cq_resolve_done(s->seq);""")
 # Count only optional policy triggers (not guaranteed actual submissions).
-replace("        if (ch > 0 && vk_async_on() && last_submit_ns && SDL_GetTicksNS() - last_submit_ns > (uint64_t)ch * 1000 && !no_chunks_now())\n            renderer_submit();",
+replace("        if (ch > 0 && vk_async_on() && last_submit_ns && SDL_GetTicksNS() - last_submit_ns > (uint64_t)ch * 1000 && !no_chunks_now())\n            submit_profiled_split(GP_PASS_CHUNK);",
 """        if (ch > 0 && vk_async_on() && last_submit_ns && SDL_GetTicksNS() - last_submit_ns > (uint64_t)ch * 1000 && !no_chunks_now()) {
             if(m55_render_on()) m55_render_add(H_CHUNK_TRIGGER,1);
-            renderer_submit();
+            submit_profiled_split(GP_PASS_CHUNK);
         }""")
-replace("    renderer_submit();\n#endif\n}\n\nstatic void exec_list(uint64_t handle, int depth)",
-        "    if(m55_render_on()) m55_render_add(H_SPLIT_TRIGGER,1);\n    renderer_submit();\n#endif\n}\n\nstatic void exec_list(uint64_t handle, int depth)")
+replace("    submit_profiled_split(GP_LONG_PASS);\n#endif\n}\n\nstatic void exec_list(uint64_t handle, int depth)",
+        "    if(m55_render_on()) m55_render_add(H_SPLIT_TRIGGER,1);\n    submit_profiled_split(GP_LONG_PASS);\n#endif\n}\n\nstatic void exec_list(uint64_t handle, int depth)")
 # Correct V9.3 feedback counter: read before upstream resets it.
 render=r"""        LOG("[M55 HORIZON RENDER] draws %llu passes %llu dispatches %llu flushes %llu feedback_copies %llu\n",
             (unsigned long long)stat_draws,(unsigned long long)stat_passes,

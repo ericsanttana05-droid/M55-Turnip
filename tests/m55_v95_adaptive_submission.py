@@ -71,14 +71,14 @@ r"""    LOG("[M55 HORIZON PRESSURE] chunk_adaptive %u split_adaptive %u chunk_de
 }""")
 replace("""        if (ch > 0 && vk_async_on() && last_submit_ns && SDL_GetTicksNS() - last_submit_ns > (uint64_t)ch * 1000 && !no_chunks_now()) {
             if(m55_render_on()) m55_render_add(H_CHUNK_TRIGGER,1);
-            renderer_submit();
+            submit_profiled_split(GP_PASS_CHUNK);
         }""",
         """        if (ch > 0 && vk_async_on() && last_submit_ns) {
             uint64_t elapsed=SDL_GetTicksNS()-last_submit_ns, base=(uint64_t)ch*1000;
             if(elapsed>base && !no_chunks_now() &&
                !(AB("chunk")<0 && m55_should_defer(false,elapsed,base))) {
                 if(m55_render_on()) m55_render_add(H_CHUNK_TRIGGER,1);
-                renderer_submit();
+                submit_profiled_split(GP_PASS_CHUNK);
             }
         }""")
 replace("    if (elapsed <= split_ns || no_chunks_now()) return;",
